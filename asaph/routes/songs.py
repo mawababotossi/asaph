@@ -11,6 +11,7 @@ import aiosqlite
 from fastapi import APIRouter, Depends, File, Form, UploadFile
 from pydantic import BaseModel
 
+from ..core.background_tasks import create_safe_task
 from ..core.file_validator import validate_media_file
 from ..db.connection import db_dependency
 from ..models import Song, SeparationJob, SongSection
@@ -74,7 +75,10 @@ async def import_song(
     await song_repo.create(song)
     await job_repo.create(job)
 
-    asyncio.create_task(process_song(song.id, job.id, tmp_path, model))
+    create_safe_task(
+        process_song(song.id, job.id, tmp_path, model),
+        name=f"process_song_{song.id}"
+    )
 
     return {"song_id": song.id, "job_id": job.id}
 

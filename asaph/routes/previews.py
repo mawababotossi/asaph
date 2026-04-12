@@ -14,6 +14,7 @@ from fastapi import APIRouter, File, Form, UploadFile
 from fastapi.responses import FileResponse
 
 from ..config import get_settings
+from ..core.background_tasks import create_safe_task
 from ..core.errors import PreviewNotFoundError, StemNotFoundError
 from ..core.file_validator import validate_media_file
 from ..services.song_service import process_preview
@@ -53,8 +54,9 @@ async def create_preview(
     with open(preview_dir / "status.json", "w") as f:
         json.dump({"status": "queued", "progress": 0.0}, f)
 
-    asyncio.create_task(
-        process_preview(preview_id, tmp_file, model, shifts, overlap)
+    create_safe_task(
+        process_preview(preview_id, tmp_file, model, shifts, overlap),
+        name=f"process_preview_{preview_id}"
     )
 
     return {"preview_id": preview_id}
