@@ -1,0 +1,242 @@
+"""Routes pour les chants : CRUD, import, mixer, fade, sections."""
+
+from __future__ import annotations
+
+import asyncio
+import shutil
+import tempfile
+from pathlib import Path
+
+import aiosqlite
+from fastapi import APIRouter, Depends, File, Form, UploadFile
+from pydantic import BaseModel
+
+from ..core.file_validator import validate_media_file
+from ..db.connection import db_dependency
+from ..models import Song, SeparationJob, SongSection
+from ..repositories.song_repo import SongRepository
+from ..repositories.job_repo import JobRepository
+from ..services.song_service import process_song
+
+router = APIRouter(prefix="/api", tags=["songs"])
+
+
+# --- DTOs --------------------------------------------------------------------
+
+class FadeUpdate(BaseModel):
+    fade_in: float = 0.0
+    fade_out: float = 0.0
+
+class SectionCreate(BaseModel):
+    label: str
+    start: float
+    end: float
+    type: str = "auto"
+    color: str = ""
+
+class SectionUpdate(BaseModel):
+    label: str | None = None
+    start: float | None = None
+    end: float | None = None
+    type: str | None = None
+    color: str | None = None
+
+
+# --- Endpoints ---------------------------------------------------------------
+
+@router.post("/songs/import")
+async def import_song(
+    file: UploadFile = File(...),
+    title: str = Form(""),
+    artist: str = Form(""),
+    model: str = Form("bs_roformer"),
+    db: aiosqlite.Connection = Depends(db_dependency),
+):
+    """Upload un fichier audio/vidéo et lance la séparation en background."""
+    # Valider le fichier
+    await validate_media_file(file)
+
+    suffix = Path(file.filename).suffix
+    tmp = tempfile.NamedTemporaryFile(delete=False, suffix=suffix)
+    content = await file.read()
+    tmp.write(content)
+    tmp.close()
+    tmp_path = Path(tmp.name)
+
+    if not title:
+        title = Path(file.filename).stem.replace("_", " ").replace("-", " ").title()
+
+    song = Song(title=title, artist=artist)
+    job = SeparationJob(song_id=song.id)
+
+    song_repo = SongRepository(db)
+    job_repo = JobRepository(db)
+    await song_repo.create(song)
+    await job_repo.create(job)
+
+    asyncio.create_task(process_song(song.id, job.id, tmp_path, model))
+
+    return {"song_id": song.id, "job_id": job.id}
+
+
+@router.get("/jobs/{job_id}")
+async def get_job_status(
+    job_id: str,
+    db: aiosqlite.Connection = Depends(db_dependency),
+):
+    """Statut de la séparation."""
+    repo = JobRepository(db)
+    job = await repo.get_by_id(job_id)  # lève JobNotFoundError
+    return job.model_dump()
+
+
+@router.get("/songs")
+async def get_songs(db: aiosqlite.Connection = Depends(db_dependency)):
+    """Liste des chants."""
+    repo = SongRepository(db)
+    songs = await repo.list_all()
+    return [s.model_dump() for s in songs]
+
+
+@router.get("/songs/{song_id}")
+async def get_song_detail(
+    song_id: str,
+    db: aiosqlite.Connection = Depends(db_dependency),
+):
+    """Détails d'un chant."""
+    repo = SongRepository(db)
+    song = await repo.get_by_id(song_id)
+    return song.model_dump()
+
+
+@router.put("/songs/{song_id}/mixer")
+async def update_song_mixer(
+    song_id: str,
+    mixer_state: dict,
+    db: aiosqlite.Connection = Depends(db_dependency),
+):
+    """Met à jour l'état du mixer pour ce chant."""
+    repo = SongRepository(db)
+    await repo.get_by_id(song_id)  # vérifie existence
+    await repo.update_mixer_state(song_id, mixer_state)
+    return {"status": "ok"}
+
+
+@router.put("/songs/{song_id}/fade")
+async def update_fade(
+    song_id: str,
+    body: FadeUpdate,
+    db: aiosqlite.Connection = Depends(db_dependency),
+):
+    """Met à jour les durées de fade d'un chant."""
+    repo = SongRepository(db)
+    await repo.get_by_id(song_id)
+    await repo.update_fade(song_id, body.fade_in, body.fade_out)
+    return {"ok": True}
+
+
+@router.put("/songs/{song_id}/sections")
+async def update_sections(
+    song_id: str,
+    sections: list[SongSection],
+    db: aiosqlite.Connection = Depends(db_dependency),
+):
+    """Met à jour les sections d'un chant."""
+    repo = SongRepository(db)
+    await repo.get_by_id(song_id)
+    await repo.update_sections(song_id, sections)
+    return {"ok": True}
+
+
+@router.post("/songs/{song_id}/sections")
+async def add_section(
+    song_id: str,
+    body: SectionCreate,
+    db: aiosqlite.Connection = Depends(db_dependency),
+):
+    """Ajoute une section à un chant."""
+    repo = SongRepository(db)
+    song = await repo.get_by_id(song_id)
+
+    from ..models import _uuid
+    section = SongSection(
+        id=_uuid(),
+        label=body.label,
+        start=body.start,
+        end=body.end,
+        type=body.type,
+        color=body.color
+    )
+    song.sections.append(section)
+    song.sections.sort(key=lambda s: s.start)
+    await repo.update_sections(song_id, song.sections)
+    return section.model_dump()
+
+
+@router.put("/songs/{song_id}/sections/{section_id}")
+async def update_section(
+    song_id: str,
+    section_id: str,
+    body: SectionUpdate,
+    db: aiosqlite.Connection = Depends(db_dependency),
+):
+    """Met à jour une section d'un chant."""
+    repo = SongRepository(db)
+    song = await repo.get_by_id(song_id)
+    
+    found = False
+    for s in song.sections:
+        if s.id == section_id:
+            updates = body.model_dump(exclude_unset=True)
+            for k, v in updates.items():
+                if hasattr(s, k):
+                    setattr(s, k, v)
+            found = True
+            break
+            
+    if not found:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=404, detail="Section non trouvée")
+        
+    song.sections.sort(key=lambda s: s.start)
+    await repo.update_sections(song_id, song.sections)
+    return {"ok": True}
+
+
+@router.delete("/songs/{song_id}/sections/{section_id}")
+async def delete_section(
+    song_id: str,
+    section_id: str,
+    db: aiosqlite.Connection = Depends(db_dependency),
+):
+    """Supprime une section d'un chant."""
+    repo = SongRepository(db)
+    song = await repo.get_by_id(song_id)
+    
+    song.sections = [s for s in song.sections if s.id != section_id]
+    await repo.update_sections(song_id, song.sections)
+    return {"ok": True}
+
+
+@router.post("/songs/{song_id}/sections/redetect")
+async def redetect_song_sections(
+    song_id: str,
+):
+    """Relance la détection automatique des sections."""
+    from ..services.song_service import redetect_sections
+    sections = await redetect_sections(song_id)
+    return [s.model_dump() for s in sections]
+
+
+@router.delete("/songs/{song_id}")
+async def remove_song(
+    song_id: str,
+    db: aiosqlite.Connection = Depends(db_dependency),
+):
+    """Supprime un chant et ses stems."""
+    repo = SongRepository(db)
+    deleted = await repo.delete(song_id)
+    if not deleted:
+        from ..core.errors import SongNotFoundError
+        raise SongNotFoundError(song_id)
+    return {"deleted": True}
