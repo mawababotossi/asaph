@@ -1,0 +1,59 @@
+# Virtual environments
+venv/
+.venv/
+env/
+.env
+*.egg-info/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.coverage
+htmlcov/
+dist/
+build/
+
+# Node
+node_modules/
+dist/
+build/
+.next/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Environment
+.env
+.env.local
+.env.*.local
+
+# Logs
+*.log
+logs/
+
+# Audio files (large)
+*.wav
+*.mp3
+*.flac
+*.m4a
+
+# Model files
+*.pth
+*.pt
+*.onnx
+models/
+
+# Database
+*.db
+*.sqlite
+*.sqlite3
