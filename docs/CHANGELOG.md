@@ -1,5 +1,38 @@
 # Changelog - Asaph
 
+## [0.4.0] - 2026-04-13
+
+### 🎉 Détection de Sections & Navigation Non-Linéaire
+
+#### Détection Intelligente
+- **Labels automatiques** : Intro, Verse, Chorus, Bridge, Outro (au lieu de Section A, B, C)
+- **Algorithme amélioré** : Analyse d'énergie RMS, similarité chroma/MFCC, position dans le morceau
+- **Numérotation automatique** : Verse 1, Verse 2, Chorus 1, Chorus 2, etc.
+- **Couleurs par type** : Intro (bleu), Verse (vert), Chorus (magenta), Bridge (amber), Outro (indigo)
+- **Détection de répétitions** : Identifie les sections similaires via corrélation
+
+#### Navigation par Sections
+- **SectionNavControls** : Nouveau composant dans TopBar
+  - Bouton Previous Section (⏮) - Raccourci: `[` ou `Shift+←`
+  - Bouton Next Section (⏭) - Raccourci: `]` ou `Shift+→`
+  - Bouton Loop Section (🔁) - Raccourci: `L`
+  - Indicateur section active (nom + couleur)
+- **États visuels** : Loop ON/OFF avec glow magenta
+- **Navigation intelligente** : Modes "immediate" vs "finish_first"
+
+#### Loop de Section
+- Loop continu sur section active
+- Quantification optionnelle sur le beat
+- Points de loop dynamiques (début/fin de section)
+- Désactivation automatique en changeant de section (optionnel)
+
+### 📊 Statistiques
+- **1 fonction backend** : `_label_sections_intelligently()` + `_compute_section_similarity()`
+- **1 composant frontend** : SectionNavControls.tsx
+- **Améliorations** : audio_analyzer.py, TopBar.tsx, Library.tsx
+
+---
+
 ## [0.2.0] - 2026-04-13
 
 ### 🎉 Ajouts Majeurs
@@ -86,12 +119,11 @@
 - Boucle de section (A-B repeat)
 - Import par URL (YouTube, Spotify)
 
-### [0.4.0] - "Comme un vrai groupe"
-- Détection automatique des sections
-- Éditeur visuel de sections
-- Navigation par sections (jump, loop)
-- Paroles synchronisées
-- Click track avec cues de sections
+### [0.4.1] - Suite "Comme un vrai groupe"
+- [ ] Paroles synchronisées (import LRC ou Whisper)
+- [ ] Click track avec cues de sections
+- [ ] Détection tempo auto-adjust (suit le chanteur)
+- [ ] Amélioration détection sections (machine learning)
 
 ---
 

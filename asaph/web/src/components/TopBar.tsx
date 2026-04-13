@@ -3,6 +3,7 @@ import { Button } from "./ui/button"
 import { Play, Pause, SkipBack, SkipForward, Settings, ListMusic } from "lucide-react"
 import { useCallback, useState } from "react"
 import { SectionEditor } from "./SectionEditor"
+import { SectionNavControls } from "./SectionNavControls"
 import { SettingsModal } from "./SettingsModal"
     
 
@@ -154,7 +155,7 @@ export function TopBar() {
       </div>
 
       {/* Center : Transport */}
-      <div className="flex flex-col items-center justify-center w-1/3">
+      <div className="flex flex-col items-center justify-center w-1/3 gap-1.5">
         <div className="flex items-center gap-2">
           <Button variant="ghost" size="icon" className="h-8 w-8 text-[#9ca3af] hover:text-[#d1d5db] hover:bg-white/5" disabled={!isReady} onClick={handleSkipBack}>
             <SkipBack className="h-4 w-4" />
@@ -176,6 +177,9 @@ export function TopBar() {
             AUTO
           </button>
         </div>
+
+        {/* Section Navigation */}
+        <SectionNavControls />
       </div>
 
       {/* Right : Extras */}

@@ -3,7 +3,6 @@ import { usePlayerStore } from "../store/playerStore"
 import { LibraryToolbar } from "./Library/LibraryToolbar"
 import { BrowserList } from "./Library/BrowserList"
 import { DetailsPanel } from "./Library/DetailsPanel"
-import { Loader2 } from "lucide-react"
 import type { Song } from "../types"
 
 type SortField = 'title' | 'artist' | 'bpm' | 'key' | 'duration' | 'created_at'
@@ -31,7 +30,6 @@ export function Library() {
   const [sortDirection, setSortDirection] = useState<SortDirection>('desc')
   const [importing, setImporting] = useState(false)
   const [importingLib, setImportingLib] = useState(false)
-  const [previewing, setPreviewing] = useState(false)
 
   const fileInputRef = useRef<HTMLInputElement>(null)
   const previewInputRef = useRef<HTMLInputElement>(null)
@@ -127,10 +125,8 @@ export function Library() {
     const file = e.target.files?.[0]
     if (!file) return
 
-    setPreviewing(true)
     // TODO: Implement preview logic
     console.log('Preview:', file)
-    setPreviewing(false)
     if (previewInputRef.current) previewInputRef.current.value = ''
   }
 

@@ -57,6 +57,83 @@ Affiche les métadonnées du chant sélectionné :
 
 ## 🎵 Player (Mode JOUER)
 
+### Navigation par Sections
+
+Asaph détecte automatiquement les sections du morceau (Intro, Verse, Chorus, Bridge, Outro) et permet une navigation non-linéaire pour le worship spontané.
+
+#### Détection Automatique Intelligente
+
+- **Intro** : Début du morceau, court (< 20s), basse énergie
+- **Verse** : Sections modérées, mélodie variable, répétitives
+- **Chorus** : Haute énergie, sections répétées (numérotées : Chorus 1, 2, 3)
+- **Bridge** : Section unique au milieu/fin du morceau
+- **Outro** : Fin du morceau, fade out
+- **Couleurs automatiques** : Intro (bleu), Verse (vert), Chorus (magenta), Bridge (amber), Outro (indigo)
+
+#### Éditeur de Sections
+
+Accessible via le bouton **"EDIT SONG"** dans la TopBar (raccourci: E).
+
+**Fonctionnalités** :
+- **Créer** : Bouton "AJOUTER" ou double-clic sur timeline vide
+- **Modifier** :
+  - Renommer (clic sur nom)
+  - Ajuster début/fin (champs numériques ou drag sur timeline)
+  - Changer type (Intro, Verse, Chorus, Bridge, Outro, Manual)
+  - Personnaliser couleur (color picker)
+- **Supprimer** : Icône poubelle
+- **Re-détection** : Bouton "RE-DETECTER AUTO" (remplace toutes les sections)
+
+#### Timeline Interactive (WYSIWYG)
+
+Visible au-dessus des waveforms, permet une édition visuelle directe.
+
+**Actions** :
+- **Déplacer** : Drag & drop une section
+- **Redimensionner** : Drag les bords gauche/droit
+- **Clic** : Queue la section pour navigation
+- **Double-clic zone vide** : Créer nouvelle section
+- **Clic droit** : Menu contextuel (renommer, changer type, supprimer)
+
+**Indicateurs visuels** :
+- **Section active** : Bordure blanche légère
+- **Section sélectionnée** : Bordure bleue
+- **Section en queue** : Bordure verte (prochaine section)
+- **Cues** : Marqueurs triangulaires colorés
+
+#### Boutons de Navigation
+
+Dans la TopBar, sous les contrôles de transport :
+
+- **⏮ Previous Section** : Saute à la section précédente (raccourci: `[` ou `Shift+←`)
+- **🔁 Loop Section** : Boucle la section active en continu (raccourci: `L`)
+  - État OFF : Gris
+  - État ON : Magenta avec glow
+- **⏭ Next Section** : Saute à la section suivante (raccourci: `]` ou `Shift+→`)
+- **Indicateur section active** : Capsule colorée affichant le nom de la section en cours
+
+#### Loop de Section
+
+Le mode Loop permet de répéter indéfiniment une section pour l'improvisation spontanée.
+
+**Comportement** :
+- Active automatiquement si une section est en cours
+- Quantifié sur le beat (si l'option est activée dans les settings)
+- Points de loop : début et fin de la section
+- Se désactive automatiquement en changeant de section (optionnel)
+
+**Cas d'usage worship** :
+- Répéter le Chorus pendant une montée d'intercession
+- Prolonger le Bridge pour un temps de prière spontanée
+- Boucler l'Intro pour l'échauffement du groupe
+
+#### Navigation Intelligente
+
+Deux modes de navigation (configurable dans Settings) :
+
+1. **Immediate** : Saute immédiatement à la section cliquée
+2. **Finish First** (défaut) : Termine la section actuelle avant de sauter (transition fluide)
+
 ### Système de Cues
 
 Les **cues** sont des marqueurs visuels/audio pour signaler des changements importants pendant le playback (modulations, breaks, changements de dynamique).
