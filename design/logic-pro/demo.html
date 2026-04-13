@@ -1,0 +1,759 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Logic Pro Interface Demo</title>
+  <style>
+    /* ===== RESET & BASE ===== */
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro", "Helvetica Neue", Arial, sans-serif;
+      background: #1e1e1e;
+      color: #ffffff;
+      overflow: hidden;
+      height: 100vh;
+    }
+
+    /* ===== CSS VARIABLES (Logic Pro Design System) ===== */
+    :root {
+      /* Primary & Accent */
+      --magenta-waveform: #d946ef;
+      --magenta-deep: #c026d3;
+      --purple-dark: #a21caf;
+
+      /* Functional Accents */
+      --record-orange: #ff6b35;
+      --armed-green: #10b981;
+      --level-yellow: #fbbf24;
+      --transport-blue: #3b82f6;
+      --mute-gray: #6b7280;
+
+      /* Surface & Background */
+      --studio-black: #1e1e1e;
+      --panel-charcoal: #2a2a2a;
+      --control-steel: #3a3a3a;
+      --divider-dark: #404040;
+      --elevated-surface: #4a4a4a;
+
+      /* Text & Icons */
+      --pure-white: #ffffff;
+      --silver: #d1d5db;
+      --slate: #9ca3af;
+      --muted-gray: #6b7280;
+      --grid-lines: #2d2d2d;
+    }
+
+    /* ===== LAYOUT STRUCTURE ===== */
+    .daw-container {
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+      background: var(--studio-black);
+    }
+
+    /* ===== TOP TOOLBAR ===== */
+    .toolbar {
+      height: 44px;
+      background: var(--panel-charcoal);
+      border-bottom: 1px solid var(--divider-dark);
+      display: flex;
+      align-items: center;
+      padding: 0 16px;
+      gap: 24px;
+      flex-shrink: 0;
+    }
+
+    .transport-controls {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+    }
+
+    .transport-btn {
+      width: 32px;
+      height: 24px;
+      background: var(--control-steel);
+      border: none;
+      border-radius: 3px;
+      color: var(--pure-white);
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 14px;
+      transition: background 0.15s;
+    }
+
+    .transport-btn:hover {
+      background: var(--elevated-surface);
+    }
+
+    .transport-btn.record {
+      background: var(--record-orange);
+    }
+
+    .transport-btn.record:hover {
+      background: #ff7f4d;
+    }
+
+    .transport-btn.play.active {
+      background: var(--transport-blue);
+    }
+
+    .time-display {
+      font-family: "SF Mono", Menlo, Monaco, Consolas, monospace;
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--pure-white);
+      background: var(--studio-black);
+      padding: 4px 8px;
+      border-radius: 2px;
+    }
+
+    .toolbar-divider {
+      width: 1px;
+      height: 24px;
+      background: var(--divider-dark);
+    }
+
+    .toolbar-controls {
+      display: flex;
+      gap: 12px;
+      font-size: 10px;
+      font-weight: 500;
+      color: var(--silver);
+    }
+
+    .toolbar-controls button {
+      background: transparent;
+      border: none;
+      color: var(--silver);
+      cursor: pointer;
+      font-size: 10px;
+      font-weight: 500;
+      padding: 4px 8px;
+      border-radius: 2px;
+    }
+
+    .toolbar-controls button:hover {
+      color: var(--pure-white);
+      background: var(--control-steel);
+    }
+
+    /* ===== MAIN WORKSPACE ===== */
+    .workspace {
+      display: flex;
+      flex: 1;
+      overflow: hidden;
+    }
+
+    /* ===== TRACK LIST (LEFT SIDEBAR) ===== */
+    .track-list {
+      width: 180px;
+      background: var(--panel-charcoal);
+      border-right: 1px solid var(--divider-dark);
+      overflow-y: auto;
+      flex-shrink: 0;
+    }
+
+    .track-header {
+      padding: 4px 6px;
+      border-bottom: 1px solid var(--divider-dark);
+      min-height: 48px;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+
+    .track-name {
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--silver);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .track-controls {
+      display: flex;
+      gap: 2px;
+      align-items: center;
+    }
+
+    .track-btn {
+      width: 16px;
+      height: 16px;
+      background: transparent;
+      border: 1px solid var(--divider-dark);
+      border-radius: 2px;
+      font-size: 8px;
+      color: var(--silver);
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: all 0.1s;
+    }
+
+    .track-btn:hover {
+      background: var(--control-steel);
+    }
+
+    .track-btn.active.mute {
+      background: var(--mute-gray);
+      color: var(--pure-white);
+    }
+
+    .track-btn.active.solo {
+      background: var(--level-yellow);
+      color: var(--studio-black);
+    }
+
+    .track-btn.active.record {
+      background: var(--record-orange);
+      color: var(--pure-white);
+    }
+
+    .track-fader {
+      margin-top: 4px;
+      height: 3px;
+      background: var(--control-steel);
+      border-radius: 2px;
+      position: relative;
+    }
+
+    .track-fader-fill {
+      height: 100%;
+      background: var(--armed-green);
+      border-radius: 2px;
+      width: 75%;
+    }
+
+    /* ===== ARRANGE AREA (TIMELINE + WAVEFORMS) ===== */
+    .arrange-area {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .timeline-ruler {
+      height: 28px;
+      background: var(--panel-charcoal);
+      border-bottom: 1px solid var(--divider-dark);
+      display: flex;
+      align-items: center;
+      padding: 0 10px;
+      position: relative;
+    }
+
+    .bar-marker {
+      position: absolute;
+      font-size: 11px;
+      font-family: "SF Mono", monospace;
+      font-weight: 500;
+      color: var(--slate);
+    }
+
+    .timeline-canvas {
+      flex: 1;
+      background: var(--studio-black);
+      position: relative;
+      overflow: auto;
+    }
+
+    /* Grid */
+    .timeline-grid {
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      background-image:
+        repeating-linear-gradient(90deg, var(--grid-lines) 0, var(--grid-lines) 1px, transparent 1px, transparent 60px),
+        repeating-linear-gradient(90deg, var(--divider-dark) 0, var(--divider-dark) 1px, transparent 1px, transparent 240px);
+      pointer-events: none;
+    }
+
+    /* Tracks */
+    .track-lane {
+      height: 48px;
+      position: relative;
+      border-bottom: 1px solid var(--grid-lines);
+    }
+
+    /* Waveform Region */
+    .waveform-region {
+      position: absolute;
+      top: 6px;
+      bottom: 6px;
+      background: linear-gradient(to bottom, var(--magenta-waveform) 0%, var(--magenta-deep) 100%);
+      border: 1px solid var(--purple-dark);
+      opacity: 0.85;
+      overflow: hidden;
+      cursor: pointer;
+      transition: opacity 0.15s;
+    }
+
+    .waveform-region:hover {
+      opacity: 1;
+      box-shadow: 0 0 8px rgba(217, 70, 239, 0.4);
+    }
+
+    /* Waveform visualization (simple peaks) */
+    .waveform-peaks {
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      display: flex;
+      align-items: center;
+      padding: 0 2px;
+      gap: 1px;
+    }
+
+    .peak {
+      flex: 1;
+      background: rgba(255,255,255,0.3);
+      border-radius: 1px;
+    }
+
+    /* Playhead */
+    .playhead {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      width: 2px;
+      background: var(--transport-blue);
+      pointer-events: none;
+      z-index: 100;
+      left: 200px;
+      box-shadow: 0 0 4px rgba(59, 130, 246, 0.6);
+    }
+
+    /* ===== SCROLLBAR STYLING ===== */
+    .track-list::-webkit-scrollbar,
+    .timeline-canvas::-webkit-scrollbar {
+      width: 12px;
+      height: 12px;
+    }
+
+    .track-list::-webkit-scrollbar-track,
+    .timeline-canvas::-webkit-scrollbar-track {
+      background: var(--studio-black);
+    }
+
+    .track-list::-webkit-scrollbar-thumb,
+    .timeline-canvas::-webkit-scrollbar-thumb {
+      background: var(--control-steel);
+      border-radius: 2px;
+    }
+
+    .track-list::-webkit-scrollbar-thumb:hover,
+    .timeline-canvas::-webkit-scrollbar-thumb:hover {
+      background: var(--elevated-surface);
+    }
+
+    /* ===== LEVEL METERS ===== */
+    .level-meter {
+      width: 6px;
+      height: 32px;
+      background: var(--control-steel);
+      border-radius: 1px;
+      position: relative;
+      overflow: hidden;
+      margin-left: auto;
+    }
+
+    .level-meter-fill {
+      position: absolute;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      background: linear-gradient(to top, var(--level-yellow) 0%, var(--record-orange) 70%, #ef4444 100%);
+      height: 60%;
+      transition: height 0.1s;
+    }
+
+    /* ===== ANIMATIONS ===== */
+    @keyframes pulse-playhead {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.7; }
+    }
+
+    .playhead.playing {
+      animation: pulse-playhead 1s ease-in-out infinite;
+    }
+
+    /* ===== TRACK HEADER ENHANCED ===== */
+    .track-header-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+  </style>
+</head>
+<body>
+  <div class="daw-container">
+    <!-- Top Toolbar -->
+    <div class="toolbar">
+      <div class="transport-controls">
+        <button class="transport-btn" id="rewindBtn" title="Rewind">⏮</button>
+        <button class="transport-btn play" id="playBtn" title="Play">▶</button>
+        <button class="transport-btn" id="stopBtn" title="Stop">⏹</button>
+        <button class="transport-btn record" id="recordBtn" title="Record">⏺</button>
+      </div>
+
+      <div class="time-display">00:00:00.000</div>
+
+      <div class="toolbar-divider"></div>
+
+      <div class="toolbar-controls">
+        <button>CYCLE</button>
+        <button>SNAP</button>
+        <button>FLEX</button>
+      </div>
+
+      <div class="toolbar-divider"></div>
+
+      <div class="toolbar-controls">
+        <button>MIXER</button>
+        <button>LIBRARY</button>
+      </div>
+    </div>
+
+    <!-- Main Workspace -->
+    <div class="workspace">
+      <!-- Track List -->
+      <div class="track-list">
+        <!-- Track 1: Drums -->
+        <div class="track-header">
+          <div class="track-header-top">
+            <div class="track-name">Drums</div>
+            <div class="level-meter">
+              <div class="level-meter-fill" style="height: 75%"></div>
+            </div>
+          </div>
+          <div class="track-controls">
+            <button class="track-btn mute" title="Mute">M</button>
+            <button class="track-btn solo" title="Solo">S</button>
+            <button class="track-btn record active" title="Record Arm">R</button>
+          </div>
+          <div class="track-fader">
+            <div class="track-fader-fill"></div>
+          </div>
+        </div>
+
+        <!-- Track 2: Bass -->
+        <div class="track-header">
+          <div class="track-header-top">
+            <div class="track-name">Bass</div>
+            <div class="level-meter">
+              <div class="level-meter-fill" style="height: 60%"></div>
+            </div>
+          </div>
+          <div class="track-controls">
+            <button class="track-btn mute" title="Mute">M</button>
+            <button class="track-btn solo" title="Solo">S</button>
+            <button class="track-btn record" title="Record Arm">R</button>
+          </div>
+          <div class="track-fader">
+            <div class="track-fader-fill" style="width: 65%"></div>
+          </div>
+        </div>
+
+        <!-- Track 3: Guitar -->
+        <div class="track-header">
+          <div class="track-header-top">
+            <div class="track-name">Guitar Lead</div>
+            <div class="level-meter">
+              <div class="level-meter-fill" style="height: 50%"></div>
+            </div>
+          </div>
+          <div class="track-controls">
+            <button class="track-btn mute" title="Mute">M</button>
+            <button class="track-btn solo active" title="Solo">S</button>
+            <button class="track-btn record" title="Record Arm">R</button>
+          </div>
+          <div class="track-fader">
+            <div class="track-fader-fill" style="width: 80%"></div>
+          </div>
+        </div>
+
+        <!-- Track 4: Piano -->
+        <div class="track-header">
+          <div class="track-header-top">
+            <div class="track-name">Piano</div>
+            <div class="level-meter">
+              <div class="level-meter-fill" style="height: 45%"></div>
+            </div>
+          </div>
+          <div class="track-controls">
+            <button class="track-btn mute active" title="Mute">M</button>
+            <button class="track-btn solo" title="Solo">S</button>
+            <button class="track-btn record" title="Record Arm">R</button>
+          </div>
+          <div class="track-fader">
+            <div class="track-fader-fill" style="width: 50%"></div>
+          </div>
+        </div>
+
+        <!-- Track 5: Vocals -->
+        <div class="track-header">
+          <div class="track-header-top">
+            <div class="track-name">Vocals</div>
+            <div class="level-meter">
+              <div class="level-meter-fill" style="height: 85%"></div>
+            </div>
+          </div>
+          <div class="track-controls">
+            <button class="track-btn mute" title="Mute">M</button>
+            <button class="track-btn solo" title="Solo">S</button>
+            <button class="track-btn record" title="Record Arm">R</button>
+          </div>
+          <div class="track-fader">
+            <div class="track-fader-fill" style="width: 90%"></div>
+          </div>
+        </div>
+
+        <!-- Track 6: Synth -->
+        <div class="track-header">
+          <div class="track-header-top">
+            <div class="track-name">Synth Pad</div>
+            <div class="level-meter">
+              <div class="level-meter-fill" style="height: 40%"></div>
+            </div>
+          </div>
+          <div class="track-controls">
+            <button class="track-btn mute" title="Mute">M</button>
+            <button class="track-btn solo" title="Solo">S</button>
+            <button class="track-btn record" title="Record Arm">R</button>
+          </div>
+          <div class="track-fader">
+            <div class="track-fader-fill" style="width: 70%"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Arrange Area -->
+      <div class="arrange-area">
+        <!-- Timeline Ruler -->
+        <div class="timeline-ruler">
+          <span class="bar-marker" style="left: 10px;">1</span>
+          <span class="bar-marker" style="left: 250px;">2</span>
+          <span class="bar-marker" style="left: 490px;">3</span>
+          <span class="bar-marker" style="left: 730px;">4</span>
+          <span class="bar-marker" style="left: 970px;">5</span>
+        </div>
+
+        <!-- Timeline Canvas -->
+        <div class="timeline-canvas">
+          <div class="timeline-grid"></div>
+
+          <!-- Playhead -->
+          <div class="playhead" id="playhead"></div>
+
+          <!-- Track 1: Drums -->
+          <div class="track-lane">
+            <div class="waveform-region" style="left: 10px; width: 800px;">
+              <div class="waveform-peaks">
+                <div class="peak" style="height: 80%"></div>
+                <div class="peak" style="height: 60%"></div>
+                <div class="peak" style="height: 90%"></div>
+                <div class="peak" style="height: 40%"></div>
+                <div class="peak" style="height: 85%"></div>
+                <div class="peak" style="height: 65%"></div>
+                <div class="peak" style="height: 75%"></div>
+                <div class="peak" style="height: 50%"></div>
+                <div class="peak" style="height: 95%"></div>
+                <div class="peak" style="height: 70%"></div>
+                <div class="peak" style="height: 80%"></div>
+                <div class="peak" style="height: 55%"></div>
+                <div class="peak" style="height: 90%"></div>
+                <div class="peak" style="height: 45%"></div>
+                <div class="peak" style="height: 85%"></div>
+                <div class="peak" style="height: 60%"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Track 2: Bass -->
+          <div class="track-lane">
+            <div class="waveform-region" style="left: 10px; width: 800px;">
+              <div class="waveform-peaks">
+                <div class="peak" style="height: 70%"></div>
+                <div class="peak" style="height: 50%"></div>
+                <div class="peak" style="height: 75%"></div>
+                <div class="peak" style="height: 55%"></div>
+                <div class="peak" style="height: 80%"></div>
+                <div class="peak" style="height: 60%"></div>
+                <div class="peak" style="height: 70%"></div>
+                <div class="peak" style="height: 45%"></div>
+                <div class="peak" style="height: 85%"></div>
+                <div class="peak" style="height: 65%"></div>
+                <div class="peak" style="height: 75%"></div>
+                <div class="peak" style="height: 50%"></div>
+                <div class="peak" style="height: 80%"></div>
+                <div class="peak" style="height: 55%"></div>
+                <div class="peak" style="height: 75%"></div>
+                <div class="peak" style="height: 60%"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Track 3: Guitar -->
+          <div class="track-lane">
+            <div class="waveform-region" style="left: 240px; width: 570px;">
+              <div class="waveform-peaks">
+                <div class="peak" style="height: 60%"></div>
+                <div class="peak" style="height: 80%"></div>
+                <div class="peak" style="height: 65%"></div>
+                <div class="peak" style="height: 90%"></div>
+                <div class="peak" style="height: 70%"></div>
+                <div class="peak" style="height: 85%"></div>
+                <div class="peak" style="height: 75%"></div>
+                <div class="peak" style="height: 55%"></div>
+                <div class="peak" style="height: 95%"></div>
+                <div class="peak" style="height: 80%"></div>
+                <div class="peak" style="height: 70%"></div>
+                <div class="peak" style="height: 60%"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Track 4: Piano -->
+          <div class="track-lane">
+            <div class="waveform-region" style="left: 120px; width: 690px;">
+              <div class="waveform-peaks">
+                <div class="peak" style="height: 50%"></div>
+                <div class="peak" style="height: 70%"></div>
+                <div class="peak" style="height: 55%"></div>
+                <div class="peak" style="height: 80%"></div>
+                <div class="peak" style="height: 60%"></div>
+                <div class="peak" style="height: 75%"></div>
+                <div class="peak" style="height: 65%"></div>
+                <div class="peak" style="height: 50%"></div>
+                <div class="peak" style="height: 85%"></div>
+                <div class="peak" style="height: 70%"></div>
+                <div class="peak" style="height: 60%"></div>
+                <div class="peak" style="height: 55%"></div>
+                <div class="peak" style="height: 75%"></div>
+                <div class="peak" style="height: 65%"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Track 5: Vocals -->
+          <div class="track-lane">
+            <div class="waveform-region" style="left: 240px; width: 450px;">
+              <div class="waveform-peaks">
+                <div class="peak" style="height: 90%"></div>
+                <div class="peak" style="height: 70%"></div>
+                <div class="peak" style="height: 95%"></div>
+                <div class="peak" style="height: 65%"></div>
+                <div class="peak" style="height: 85%"></div>
+                <div class="peak" style="height: 75%"></div>
+                <div class="peak" style="height: 80%"></div>
+                <div class="peak" style="height: 60%"></div>
+                <div class="peak" style="height: 90%"></div>
+                <div class="peak" style="height: 70%"></div>
+              </div>
+            </div>
+            <div class="waveform-region" style="left: 730px; width: 280px;">
+              <div class="waveform-peaks">
+                <div class="peak" style="height: 85%"></div>
+                <div class="peak" style="height: 65%"></div>
+                <div class="peak" style="height: 90%"></div>
+                <div class="peak" style="height: 70%"></div>
+                <div class="peak" style="height: 80%"></div>
+                <div class="peak" style="height: 75%"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Track 6: Synth -->
+          <div class="track-lane">
+            <div class="waveform-region" style="left: 360px; width: 450px;">
+              <div class="waveform-peaks">
+                <div class="peak" style="height: 60%"></div>
+                <div class="peak" style="height: 70%"></div>
+                <div class="peak" style="height: 65%"></div>
+                <div class="peak" style="height: 75%"></div>
+                <div class="peak" style="height: 70%"></div>
+                <div class="peak" style="height: 80%"></div>
+                <div class="peak" style="height: 65%"></div>
+                <div class="peak" style="height: 60%"></div>
+                <div class="peak" style="height: 75%"></div>
+                <div class="peak" style="height: 70%"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // Simple playhead animation
+    const playBtn = document.getElementById('playBtn');
+    const playhead = document.getElementById('playhead');
+    let isPlaying = false;
+    let playheadPosition = 200;
+    let animationId;
+
+    playBtn.addEventListener('click', () => {
+      isPlaying = !isPlaying;
+      playBtn.classList.toggle('active');
+      playhead.classList.toggle('playing');
+
+      if (isPlaying) {
+        animate();
+      } else {
+        cancelAnimationFrame(animationId);
+      }
+    });
+
+    function animate() {
+      playheadPosition += 2;
+      if (playheadPosition > 1200) {
+        playheadPosition = 10;
+      }
+      playhead.style.left = playheadPosition + 'px';
+      animationId = requestAnimationFrame(animate);
+    }
+
+    document.getElementById('stopBtn').addEventListener('click', () => {
+      isPlaying = false;
+      playBtn.classList.remove('active');
+      playhead.classList.remove('playing');
+      cancelAnimationFrame(animationId);
+      playheadPosition = 200;
+      playhead.style.left = playheadPosition + 'px';
+    });
+
+    // Track button interactions
+    document.querySelectorAll('.track-btn').forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        e.currentTarget.classList.toggle('active');
+      });
+    });
+
+    // Waveform region interactions
+    document.querySelectorAll('.waveform-region').forEach(region => {
+      region.addEventListener('click', () => {
+        document.querySelectorAll('.waveform-region').forEach(r => {
+          r.style.border = '1px solid var(--purple-dark)';
+        });
+        region.style.border = '1px solid var(--transport-blue)';
+      });
+    });
+  </script>
+</body>
+</html>

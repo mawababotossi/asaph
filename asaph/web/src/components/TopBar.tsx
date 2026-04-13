@@ -56,16 +56,16 @@ export function TopBar() {
   const handleSkipForward = () => seek(Math.min(duration, currentTime + 5))
 
   return (
-    <header className="bg-[#1a1a2e] border-b border-white/5 flex items-center justify-between h-14 px-3 shrink-0 select-none">
-      
+    <header className="bg-[#2a2a2a] border-b border-[#404040] flex items-center justify-between h-14 px-3 shrink-0 select-none">
+
       {/* Left : Metrics & Timer & PAD */}
       <div className="flex items-center gap-3 w-1/3">
         {/* BPM / signature block (interactive tempo) */}
-        <div className="flex items-center gap-1 bg-[#2a2a4a] rounded px-1 py-1 min-w-[72px]">
+        <div className="flex items-center gap-1 bg-[#3a3a3a] rounded-sm px-1 py-1 min-w-[72px]">
           <button
             onClick={() => setTempoAdjustment(tempoAdjustment - 0.05)}
             disabled={!isReady}
-            className="w-4 h-4 flex items-center justify-center text-[#9999bb] hover:text-white hover:bg-white/10 rounded text-xs"
+            className="w-4 h-4 flex items-center justify-center text-[#9ca3af] hover:text-[#d1d5db] hover:bg-white/10 rounded-sm text-xs"
             title="Ralentir"
           >
             −
@@ -75,22 +75,22 @@ export function TopBar() {
             onDoubleClick={resetTempo}
             title={`${Math.round((tempoAdjustment - 1) * 100)}% vs original — double-clic pour réinit`}
           >
-            <span className="text-white/90 text-xs font-bold leading-none">
+            <span className="text-[#d1d5db] text-xs font-bold leading-none">
               {isReady && songBpm ? Math.round(songBpm * tempoAdjustment) : '--'}
             </span>
-            <div className="w-full h-px bg-white/10 my-0.5" />
+            <div className="w-full h-px bg-[#404040] my-0.5" />
             {tempoAdjustment !== 1 ? (
-              <span className="text-amber-400 text-[9px] font-mono leading-none">
+              <span className="text-[#fbbf24] text-[9px] font-mono leading-none">
                 {tempoAdjustment > 1 ? '+' : ''}{Math.round((tempoAdjustment - 1) * 100)}%
               </span>
             ) : (
-              <span className="text-[#8b8baa] text-[10px] font-mono leading-none">4/4</span>
+              <span className="text-[#9ca3af] text-[10px] font-mono leading-none">4/4</span>
             )}
           </div>
           <button
             onClick={() => setTempoAdjustment(tempoAdjustment + 0.05)}
             disabled={!isReady}
-            className="w-4 h-4 flex items-center justify-center text-[#9999bb] hover:text-white hover:bg-white/10 rounded text-xs"
+            className="w-4 h-4 flex items-center justify-center text-[#9ca3af] hover:text-[#d1d5db] hover:bg-white/10 rounded-sm text-xs"
             title="Accélérer"
           >
             +
@@ -98,21 +98,21 @@ export function TopBar() {
         </div>
 
         {worshipMode === 'prayer' && (
-          <span className="text-violet-400 text-[10px] font-bold uppercase tracking-widest animate-pulse">
+          <span className="text-[#d946ef] text-[10px] font-bold uppercase tracking-widest animate-pulse">
             🙏 Prière
           </span>
         )}
 
         {/* Timer */}
-        <div className="flex flex-col items-center justify-center bg-[#111122] rounded px-3 py-1 font-mono text-xs tracking-wider min-w-[90px]">
-          <span className="text-white mb-0.5">{formatTime(currentTime)}</span>
-          <span className="text-[#666688] text-[10px]">{formatTime(duration)}</span>
+        <div className="flex flex-col items-center justify-center bg-[#1e1e1e] rounded-sm px-3 py-1 font-mono text-xs tracking-wider min-w-[90px]">
+          <span className="text-[#d1d5db] mb-0.5">{formatTime(currentTime)}</span>
+          <span className="text-[#6b7280] text-[10px]">{formatTime(duration)}</span>
         </div>
 
         {/* Fade controls */}
-        <div className="flex items-center gap-1 bg-[#2a2a4a] rounded px-2 py-1">
+        <div className="flex items-center gap-1 bg-[#3a3a3a] rounded-sm px-2 py-1">
           <div className="flex flex-col items-center">
-            <label className="text-[#666688] text-[9px] leading-none mb-0.5">FIN</label>
+            <label className="text-[#9ca3af] text-[9px] leading-none mb-0.5">FIN</label>
             <input
               type="number"
               min="0"
@@ -121,11 +121,11 @@ export function TopBar() {
               value={fadeInDuration}
               onChange={handleFadeChange(setFadeIn)}
               disabled={!isReady}
-              className="w-10 h-5 text-center text-[10px] font-mono bg-[#111122] text-white/80 rounded border-none outline-none focus:ring-1 focus:ring-emerald-500/50 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+              className="w-10 h-5 text-center text-[10px] font-mono bg-[#1e1e1e] text-[#d1d5db] rounded-sm border-none outline-none focus:ring-1 focus:ring-[#10b981]/50 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
             />
           </div>
           <div className="flex flex-col items-center">
-            <label className="text-[#666688] text-[9px] leading-none mb-0.5">FOUT</label>
+            <label className="text-[#9ca3af] text-[9px] leading-none mb-0.5">FOUT</label>
             <input
               type="number"
               min="0"
@@ -134,7 +134,7 @@ export function TopBar() {
               value={fadeOutDuration}
               onChange={handleFadeChange(setFadeOut)}
               disabled={!isReady}
-              className="w-10 h-5 text-center text-[10px] font-mono bg-[#111122] text-white/80 rounded border-none outline-none focus:ring-1 focus:ring-emerald-500/50 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+              className="w-10 h-5 text-center text-[10px] font-mono bg-[#1e1e1e] text-[#d1d5db] rounded-sm border-none outline-none focus:ring-1 focus:ring-[#10b981]/50 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
             />
           </div>
         </div>
@@ -142,10 +142,10 @@ export function TopBar() {
         {/* PAD Toggle */}
         <button
           onClick={togglePad}
-          className={`text-white text-xs font-bold px-4 py-1.5 rounded transition-colors h-8 ml-1 ${
+          className={`text-xs font-bold px-4 py-1.5 rounded-sm transition-colors h-8 ml-1 ${
             padEnabled
-              ? 'bg-emerald-600 animate-pulse'
-              : 'bg-[#2a2a4a] hover:bg-[#333355] text-[#8b8baa]'
+              ? 'bg-[#10b981] text-white animate-pulse'
+              : 'bg-[#3a3a3a] hover:bg-[#4a4a4a] text-[#9ca3af]'
           }`}
         >
           PAD
@@ -156,22 +156,22 @@ export function TopBar() {
       {/* Center : Transport */}
       <div className="flex flex-col items-center justify-center w-1/3">
         <div className="flex items-center gap-2">
-          <Button variant="ghost" size="icon" className="h-8 w-8 text-[#8b8bcc] hover:text-white hover:bg-white/5" disabled={!isReady} onClick={handleSkipBack}>
+          <Button variant="ghost" size="icon" className="h-8 w-8 text-[#9ca3af] hover:text-[#d1d5db] hover:bg-white/5" disabled={!isReady} onClick={handleSkipBack}>
             <SkipBack className="h-4 w-4" />
           </Button>
-          <Button 
-            size="icon" 
-            className="h-10 w-10 text-emerald-400 border border-emerald-500/30 hover:bg-emerald-500/10 hover:text-emerald-300 rounded-sm bg-transparent shadow-lg"
+          <Button
+            size="icon"
+            className="h-10 w-10 text-[#10b981] border border-[#10b981]/30 hover:bg-[#10b981]/10 hover:text-[#10b981] rounded-sm bg-transparent shadow-lg"
             disabled={!isReady} onClick={togglePlay}
           >
             {isPlaying ? <Pause className="h-5 w-5" /> : <Play className="h-5 w-5 ml-0.5" />}
           </Button>
-          <Button variant="ghost" size="icon" className="h-8 w-8 text-[#8b8bcc] hover:text-white hover:bg-white/5" disabled={!isReady} onClick={handleSkipForward}>
+          <Button variant="ghost" size="icon" className="h-8 w-8 text-[#9ca3af] hover:text-[#d1d5db] hover:bg-white/5" disabled={!isReady} onClick={handleSkipForward}>
             <SkipForward className="h-4 w-4" />
           </Button>
           <button
             onClick={toggleAutoplay}
-            className={`ml-2 px-2 py-1 text-[10px] font-bold rounded transition-colors ${autoplay ? 'bg-emerald-600/80 text-white' : 'bg-[#2a2a4a] text-[#666688]'}`}
+            className={`ml-2 px-2 py-1 text-[10px] font-bold rounded-sm transition-colors ${autoplay ? 'bg-[#10b981] text-white' : 'bg-[#3a3a3a] text-[#9ca3af]'}`}
           >
             AUTO
           </button>
@@ -182,19 +182,19 @@ export function TopBar() {
       <div className="flex items-center justify-end gap-3 w-1/3">
 
         {/* Placeholder: Click Volume Triangle */}
-        <div className="w-10 h-8 flex items-center justify-center bg-[#2a2a4a] rounded cursor-pointer hover:bg-white/10 transition-colors">
+        <div className="w-10 h-8 flex items-center justify-center bg-[#3a3a3a] rounded-sm cursor-pointer hover:bg-[#4a4a4a] transition-colors">
             <svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-                <path d="M4 20L20 4V20H4Z" stroke="#8b8baa" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
+                <path d="M4 20L20 4V20H4Z" stroke="#9ca3af" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
             </svg>
         </div>
 
         {/* CUES Toggle */}
         <button
           onClick={toggleCues}
-          className={`text-white text-xs font-bold px-4 py-1.5 rounded transition-colors h-8 ${
+          className={`text-xs font-bold px-4 py-1.5 rounded-sm transition-colors h-8 ${
             cuesEnabled
-              ? 'bg-violet-600 text-white'
-              : 'bg-[#2a2a4a] hover:bg-[#333355] text-[#8b8baa]'
+              ? 'bg-[#d946ef] text-white'
+              : 'bg-[#3a3a3a] hover:bg-[#4a4a4a] text-[#9ca3af]'
           }`}
           title="Activer/désactiver les indications band (transitions sections + cues manuels)"
         >
@@ -203,10 +203,10 @@ export function TopBar() {
 
         {/* Edit Song */}
         <div className="relative flex items-center">
-          <button 
+          <button
             onClick={() => setEditorOpen(!editorOpen)}
             disabled={!isReady}
-            className={`h-8 px-3 rounded text-xs font-semibold transition-colors ${editorOpen ? 'bg-indigo-600 text-white shadow' : 'bg-[#2a2a4a] hover:bg-[#333355] text-[#8b8baa]'}`}
+            className={`h-8 px-3 rounded-sm text-xs font-semibold transition-colors ${editorOpen ? 'bg-[#3b82f6] text-white shadow' : 'bg-[#3a3a3a] hover:bg-[#4a4a4a] text-[#9ca3af]'}`}
           >
             EDIT SONG
           </button>
@@ -214,14 +214,14 @@ export function TopBar() {
         </div>
 
         {/* Placeholder: Setlist / Menu */}
-        <div className="flex items-center gap-1 bg-[#2a2a4a] rounded h-8 px-1">
-           <button className="h-6 w-8 flex items-center justify-center rounded hover:bg-white/10 text-[#8b8bcc]">
+        <div className="flex items-center gap-1 bg-[#3a3a3a] rounded-sm h-8 px-1">
+           <button className="h-6 w-8 flex items-center justify-center rounded-sm hover:bg-white/10 text-[#9ca3af]">
              <ListMusic className="h-4 w-4" />
            </button>
-           <div className="w-px h-4 bg-white/10" />
+           <div className="w-px h-4 bg-[#404040]" />
            <button
              onClick={() => setSettingsOpen(true)}
-             className="h-6 w-8 flex items-center justify-center rounded hover:bg-white/10 text-[#8b8bcc]"
+             className="h-6 w-8 flex items-center justify-center rounded-sm hover:bg-white/10 text-[#9ca3af]"
              title="Paramètres"
            >
              <Settings className="h-4 w-4" />
@@ -229,16 +229,16 @@ export function TopBar() {
         </div>
 
         {/* Real App Tab switcher (moved to far right for Asaph specific ux) */}
-        <div className="flex bg-[#111122] rounded p-0.5 ml-2">
-          <button 
+        <div className="flex bg-[#1e1e1e] rounded-sm p-0.5 ml-2">
+          <button
             onClick={() => setActiveTab('player')}
-            className={`px-3 py-1 text-xs font-semibold rounded transition-all ${activeTab === 'player' ? 'bg-[#4a4a8a] text-white shadow' : 'text-[#666688] hover:text-[#9999bb]'}`}
+            className={`px-3 py-1 text-xs font-semibold rounded-sm transition-all ${activeTab === 'player' ? 'bg-[#3b82f6] text-white shadow' : 'text-[#9ca3af] hover:text-[#d1d5db]'}`}
           >
             NAV
           </button>
-          <button 
+          <button
             onClick={() => setActiveTab('library')}
-            className={`px-3 py-1 text-xs font-semibold rounded transition-all ${activeTab === 'library' ? 'bg-[#4a4a8a] text-white shadow' : 'text-[#666688] hover:text-[#9999bb]'}`}
+            className={`px-3 py-1 text-xs font-semibold rounded-sm transition-all ${activeTab === 'library' ? 'bg-[#3b82f6] text-white shadow' : 'text-[#9ca3af] hover:text-[#d1d5db]'}`}
           >
             LIB
           </button>

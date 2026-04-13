@@ -5,12 +5,12 @@ import type { StemName } from '../types'
 import { SectionTimeline } from './SectionTimeline'
 
 const STEM_COLORS: Record<StemName, { wave: string; progress: string }> = {
-  vocals:  { wave: 'rgba(99, 179, 237, 0.5)',  progress: '#63b3ed' },
-  drums:   { wave: 'rgba(237, 137, 54, 0.5)',  progress: '#ed8936' },
-  bass:    { wave: 'rgba(72, 187, 120, 0.5)',   progress: '#48bb78' },
-  guitar:  { wave: 'rgba(237, 100, 166, 0.5)',  progress: '#ed64a6' },
-  piano:   { wave: 'rgba(159, 122, 234, 0.5)',  progress: '#9f7aea' },
-  other:   { wave: 'rgba(236, 201, 75, 0.5)',   progress: '#ecc94b' },
+  vocals:  { wave: 'rgba(217, 70, 239, 0.5)',  progress: '#d946ef' },  // Magenta
+  drums:   { wave: 'rgba(255, 107, 53, 0.5)',  progress: '#ff6b35' },  // Orange
+  bass:    { wave: 'rgba(16, 185, 129, 0.5)',  progress: '#10b981' },  // Green
+  guitar:  { wave: 'rgba(239, 68, 68, 0.5)',   progress: '#ef4444' },  // Red
+  piano:   { wave: 'rgba(59, 130, 246, 0.5)',  progress: '#3b82f6' },  // Blue
+  other:   { wave: 'rgba(251, 191, 36, 0.5)',  progress: '#fbbf24' },  // Yellow
 }
 
 const STEM_LABELS: Record<StemName, string> = {
@@ -33,7 +33,7 @@ function SectionLabelsStrip() {
   if (duration === 0 || sections.length === 0) return null
 
   return (
-    <div className="relative h-4 ml-10 border-b border-white/[0.03]">
+    <div className="relative h-4 ml-10 border-b border-[#2d2d2d]">
       {sections.map((m) => {
         const leftPercent = (m.start / duration) * 100
         const widthPercent = ((m.end - m.start) / duration) * 100
@@ -44,12 +44,12 @@ function SectionLabelsStrip() {
           <div
             key={m.id}
             className={`absolute top-0 bottom-0 flex items-center px-1 cursor-pointer transition-colors ${
-              isQueued ? 'bg-emerald-500/15' : isSelected ? 'bg-white/8' : isActive ? 'bg-white/5' : 'hover:bg-white/[0.03]'
+              isQueued ? 'bg-[#10b981]/15' : isSelected ? 'bg-[#3b82f6]/20' : isActive ? 'bg-white/5' : 'hover:bg-white/[0.03]'
             }`}
             style={{ left: `${leftPercent}%`, width: `${widthPercent}%` }}
             onClick={() => queueSection(m.id)}
           >
-            <span className="text-[9px] font-bold text-white/80 uppercase truncate">
+            <span className="text-[9px] font-bold text-[#ffffff]/80 uppercase truncate">
               {isQueued ? `▸ ${m.label}` : m.label}
             </span>
           </div>
@@ -83,7 +83,7 @@ function SectionRegions() {
           <div
             key={s.id}
             className={`absolute top-0 bottom-0 pointer-events-auto cursor-pointer transition-all ${
-              isQueued ? 'ring-1 ring-emerald-400/50 ring-dashed' : isSelected ? 'ring-1 ring-white/30' : isActive ? 'ring-1 ring-white/15' : ''
+              isQueued ? 'ring-1 ring-[#10b981]/50' : isSelected ? 'ring-1 ring-[#3b82f6]/40' : isActive ? 'ring-1 ring-white/15' : ''
             }`}
             style={{
               left: `${left}%`,
@@ -219,7 +219,7 @@ function SingleStemWaveform({ stem, songId }: { stem: StemName; songId: string }
       </div>
       <div
         ref={containerRef}
-        className="flex-1 bg-white/[0.02] border-b border-white/5 cursor-pointer overflow-hidden z-0"
+        className="flex-1 bg-[#1e1e1e] border-b border-[#2d2d2d] cursor-pointer overflow-hidden z-0"
       />
     </div>
   )
@@ -236,9 +236,9 @@ function TrackSelector() {
   ]
 
   return (
-    <div className="flex items-center justify-between px-3 py-1 bg-[#111122] border-b border-white/5">
+    <div className="flex items-center justify-between px-3 py-1 bg-[#2a2a2a] border-b border-[#404040]">
       <div className="flex items-center gap-1 overflow-x-auto">
-        <span className="text-[10px] text-[#555577] font-bold uppercase mr-2 tracking-widest px-1">Tracks</span>
+        <span className="text-[10px] text-[#9ca3af] font-bold uppercase mr-2 tracking-widest px-1">Tracks</span>
         {activeStemKeys.map(stem => {
           const color = STEM_COLORS[stem].progress
           const isMuted = stems[stem].muted
@@ -246,10 +246,10 @@ function TrackSelector() {
             <button
               key={stem}
               onClick={() => toggleMute(stem)}
-              className={`flex items-center gap-1.5 px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wide transition-all shrink-0 ${
+              className={`flex items-center gap-1.5 px-2 py-0.5 rounded-sm text-[10px] font-bold uppercase tracking-wide transition-all shrink-0 ${
                 isMuted
-                  ? 'bg-white/5 text-[#444466] opacity-50'
-                  : 'bg-white/[0.07] text-[#ccccdd] hover:bg-white/10'
+                  ? 'bg-[#3a3a3a] text-[#6b7280] opacity-50'
+                  : 'bg-[#3a3a3a] text-[#d1d5db] hover:bg-[#4a4a4a]'
               }`}
             >
               <div
@@ -261,9 +261,8 @@ function TrackSelector() {
           )
         })}
       </div>
-      
-      {/* Prime has a "DONE" or layout button here usually, throwing a placeholder */}
-      <button className="text-[10px] bg-white/10 text-white/50 px-2 py-1 rounded font-bold hover:bg-white/20">
+
+      <button className="text-[10px] bg-[#3a3a3a] text-[#d1d5db] px-2 py-1 rounded-sm font-bold hover:bg-[#4a4a4a]">
         LAYOUT
       </button>
     </div>
@@ -283,7 +282,7 @@ export function MultiTrackWaveform() {
   if (!currentSongId || activeStemKeys.length === 0) return null
 
   return (
-    <div className="flex flex-col bg-[#0d0d1a] border-b border-white/5 h-full overflow-hidden">
+    <div className="flex flex-col bg-[#1e1e1e] border-b border-[#404040] h-full overflow-hidden">
       <TrackSelector />
 
       {/* Labels strip (simplified, above timeline) */}

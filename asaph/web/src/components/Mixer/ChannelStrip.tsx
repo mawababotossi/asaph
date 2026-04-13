@@ -4,12 +4,12 @@ import { Fader } from "./Fader"
 import { PanKnob } from "./PanKnob"
 
 const STEM_COLORS: Record<StemName, string> = {
-  vocals:  '#63b3ed',
-  drums:   '#ed8936',
-  bass:    '#48bb78',
-  guitar:  '#ed64a6',
-  piano:   '#9f7aea',
-  other:   '#ecc94b',
+  vocals:  '#d946ef',  // Magenta
+  drums:   '#ff6b35',  // Orange
+  bass:    '#10b981',  // Green
+  guitar:  '#ef4444',  // Red
+  piano:   '#3b82f6',  // Blue
+  other:   '#fbbf24',  // Yellow
 }
 
 interface ChannelStripProps {

@@ -1,6 +1,6 @@
 import type { StateCreator } from 'zustand'
 import * as Tone from 'tone'
-import type { StemName, StemState, SongSection, BandCue, TabView } from '../types'
+import type { StemName, StemState, SongSection, BandCue, TabView, Song } from '../types'
 import { api } from '../api/client'
 import { getChordNotes, normalizeKey } from './padSlice'
 
@@ -61,7 +61,7 @@ export interface AudioSlice {
   queueSection: (sectionId: string) => void
   setSelectedSection: (id: string | null) => void
   toggleLoop: () => void
-  loadSong: (songId: string, stems: string[]) => Promise<void>
+  loadSong: (song: Song) => Promise<void>
   toggleAutoplay: () => void
   setFadeIn: (seconds: number) => void
   setFadeOut: (seconds: number) => void
@@ -519,14 +519,29 @@ export const createAudioSlice: StateCreator<RootStore, [], [], AudioSlice> = (se
     }
   },
 
-  loadSong: async (songId, stemList) => {
+  loadSong: async (song) => {
     const state = get()
+    const songId = song.id
+    const stemList = song.stems
 
     // Stop the current pad immediately (no await - don't block)
     if (state.padEnabled) {
       state.stopPadAudio()
       set({ padEnabled: false })
     }
+
+    // ✅ Set metadata IMMEDIATELY (key, bpm, etc.) so pad can start with correct tonality
+    set({
+      currentSongId: songId,
+      currentSongKey: song.key,
+      currentSongBpm: song.bpm,
+      currentSongTitle: song.title || 'Inconnu',
+      currentSongArtist: song.artist || 'Inconnu',
+      currentSongSections: song.sections || [],
+      currentSongCues: song.cues || [],
+      fadeInDuration: song.fade_in || state.settings?.default_fade_in || 0,
+      fadeOutDuration: song.fade_out || state.settings?.default_fade_out || 0,
+    })
 
     // Start the new pad IMMEDIATELY (before stopping stems) to bridge the gap
     if (state.padAutoTransition && state.isReady) {
@@ -637,8 +652,7 @@ export const createAudioSlice: StateCreator<RootStore, [], [], AudioSlice> = (se
     })
 
     try {
-      // Load metadata AND all stems in parallel
-      const songInfoPromise = api.getSong(songId)
+      // Load stems (metadata already set above)
       const masterFadeNode = new Tone.Volume(0).toDestination()
 
       // Load ALL stems at once (browser parallelizes 6+ connections)
@@ -651,18 +665,15 @@ export const createAudioSlice: StateCreator<RootStore, [], [], AudioSlice> = (se
         },
       })
 
-      // Wait for both metadata and stems in parallel
-      const [songInfo] = await Promise.all([
-        songInfoPromise,
-        new Promise<void>((resolve) => {
-          const check = () => {
-            if (currentLoadId !== loadId) { resolve(); return }
-            if (allPlayers.loaded) { resolve(); return }
-            setTimeout(check, 30)
-          }
-          check()
-        }),
-      ])
+      // Wait for stems to load
+      await new Promise<void>((resolve) => {
+        const check = () => {
+          if (currentLoadId !== loadId) { resolve(); return }
+          if (allPlayers.loaded) { resolve(); return }
+          setTimeout(check, 30)
+        }
+        check()
+      })
 
       if (currentLoadId !== loadId) {
         allPlayers.dispose()
@@ -691,13 +702,13 @@ export const createAudioSlice: StateCreator<RootStore, [], [], AudioSlice> = (se
         updatedStems[sName].panVolNode = panVolNode
       }
 
-      const songDuration = songInfo.duration || longestDuration
+      const songDuration = song.duration || longestDuration
 
       // Auto-load saved mixer state if available and not 'keep' mode
-      if (!get().persistMixer && songInfo.mixer_state && songInfo.mixer_state.stems) {
+      if (!get().persistMixer && song.mixer_state && song.mixer_state.stems) {
          Object.keys(updatedStems).forEach(name => {
             const sName = name as StemName
-            const saved = songInfo.mixer_state!.stems[sName]
+            const saved = song.mixer_state!.stems[sName]
             if (saved) {
                updatedStems[sName].volume = saved.volume
                updatedStems[sName].muted = saved.muted
@@ -709,10 +720,11 @@ export const createAudioSlice: StateCreator<RootStore, [], [], AudioSlice> = (se
                }
             }
          })
-         Tone.Destination.volume.value = Tone.gainToDb(songInfo.mixer_state.masterVolume / 100)
-         set({ masterVolume: songInfo.mixer_state.masterVolume })
+         Tone.Destination.volume.value = Tone.gainToDb(song.mixer_state.masterVolume / 100)
+         set({ masterVolume: song.mixer_state.masterVolume })
       }
 
+      // Update final ready state (metadata already set at the beginning)
       set({
         isReady: true,
         isLoading: false,
@@ -720,22 +732,13 @@ export const createAudioSlice: StateCreator<RootStore, [], [], AudioSlice> = (se
         duration: songDuration,
         stems: updatedStems,
         masterFadeNode,
-        currentSongId: songId,
-        currentSongTitle: songInfo.title || 'Inconnu',
-        currentSongArtist: songInfo.artist || 'Inconnu',
-        currentSongBpm: songInfo.bpm,
-        currentSongKey: songInfo.key,
-        currentSongSections: songInfo.sections || [],
-        currentSongCues: songInfo.cues || [],
         activeCueId: null,
         upcomingSectionId: null,
-        fadeInDuration: songInfo.fade_in || get().settings?.default_fade_in || 0,
-        fadeOutDuration: songInfo.fade_out || get().settings?.default_fade_out || 0,
       })
 
       // Update playing pad to new song tonality if Auto
-      if (get().padEnabled && get().padKey === null && songInfo.key) {
-          const { root, type } = normalizeKey(songInfo.key)
+      if (get().padEnabled && get().padKey === null && song.key) {
+          const { root, type } = normalizeKey(song.key)
           const targetChordType = type ?? get().padChordType
           const notes = getChordNotes(root, targetChordType)
           get().setPadNotes(notes)

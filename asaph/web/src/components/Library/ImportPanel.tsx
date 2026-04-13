@@ -1,5 +1,4 @@
 import { useRef, useState, useEffect } from "react"
-import { Button } from "../ui/button"
 import { Upload, Loader2, Music, FolderDown, FolderUp } from "lucide-react"
 import { usePlayerStore } from "../../store/playerStore"
 
@@ -121,65 +120,69 @@ export function ImportPanel({ onPreviewIdChange }: ImportPanelProps) {
   }, [previewId])
 
   return (
-    <div className="bg-gray-900 border border-gray-800 rounded-xl p-6 shadow-2xl mb-8">
-      <div className="flex flex-col md:flex-row md:items-start justify-between gap-6">
+    <div className="bg-[#2a2a2a] border border-[#404040] rounded-sm p-4 mb-4">
+      <div className="flex flex-col md:flex-row md:items-start justify-between gap-4">
         <div>
-          <h2 className="text-xl font-bold text-white mb-2">Ajouter un chant</h2>
-          <p className="text-gray-400 text-sm">
-            Importez un fichier audio pour commencer la séparation par IA ou restaurez une sauvegarde.
+          <h2 className="text-xs font-medium text-[#d1d5db] mb-1">Ajouter un chant</h2>
+          <p className="text-[10px] text-[#9ca3af]">
+            Importez un fichier audio pour la séparation IA ou restaurez une sauvegarde.
           </p>
         </div>
 
-        <div className="flex flex-col gap-4">
-          <div className="flex items-center gap-3">
+        <div className="flex flex-col gap-2">
+          <div className="flex items-center gap-2">
             <input type="file" className="hidden" ref={fileInputRef} onChange={handleFileSelect} accept="audio/*,video/*" />
             <input type="file" className="hidden" ref={previewInputRef} onChange={handleFilePreview} accept="audio/*,video/*" />
             <input type="file" className="hidden" ref={importLibInputRef} onChange={handleImportLibFile} accept=".zip" />
 
-            <Button
-              className="bg-indigo-600 hover:bg-indigo-700 text-white shadow-[0_0_15px_rgba(79,70,229,0.3)] transition-all min-w-[160px]"
+            <button
+              className="bg-[#d946ef] hover:bg-[#c026d3] text-white text-[10px] font-medium px-3 py-1.5 rounded-sm transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5 min-w-[120px] justify-center"
               onClick={handleImportClick}
               disabled={importing}
             >
-              {importing ? <><Loader2 className="w-4 h-4 mr-2 animate-spin" /> Traitement...</> : <><Upload className="w-4 h-4 mr-2" /> Importer Audio</>}
-            </Button>
-            
-            <Button
-              variant="secondary"
-              className="bg-gray-800 hover:bg-gray-700 border-gray-700 min-w-[160px]"
+              {importing ? <><Loader2 className="w-3 h-3 animate-spin" /> Traitement...</> : <><Upload className="w-3 h-3" /> Importer Audio</>}
+            </button>
+
+            <button
+              className="bg-[#3a3a3a] hover:bg-[#4a4a4a] text-[#d1d5db] text-[10px] font-medium px-3 py-1.5 rounded-sm transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5 min-w-[120px] justify-center"
               onClick={handlePreviewClick}
               disabled={previewing}
             >
-              <Music className="w-4 h-4 mr-2" />
+              <Music className="w-3 h-3" />
               Pré-écoute (30s)
-            </Button>
+            </button>
           </div>
 
-          <div className="flex items-center gap-3 self-end">
-            <Button variant="outline" size="sm" className="text-xs h-8 border-gray-700" onClick={handleImportLibClick} disabled={importingLib}>
-              {importingLib ? <Loader2 className="w-3 h-3 mr-1 animate-spin" /> : <FolderUp className="w-3 h-3 mr-1" />}
-              Restaurer Zip
-            </Button>
-            <Button variant="outline" size="sm" className="text-xs h-8 border-gray-700" onClick={() => exportLibrary()}>
-              <FolderDown className="w-3 h-3 mr-1" />
-              Sauvegarder Bibliothèque
-            </Button>
+          <div className="flex items-center gap-2 self-end">
+            <button
+              className="bg-transparent hover:bg-[#3a3a3a] text-[#9ca3af] hover:text-[#d1d5db] text-[9px] font-medium px-2 py-1 rounded-sm border border-[#404040] transition-colors disabled:opacity-50 flex items-center gap-1"
+              onClick={handleImportLibClick}
+              disabled={importingLib}
+            >
+              {importingLib ? <Loader2 className="w-2.5 h-2.5 animate-spin" /> : <FolderUp className="w-2.5 h-2.5" />}
+              Restaurer
+            </button>
+            <button
+              className="bg-transparent hover:bg-[#3a3a3a] text-[#9ca3af] hover:text-[#d1d5db] text-[9px] font-medium px-2 py-1 rounded-sm border border-[#404040] transition-colors flex items-center gap-1"
+              onClick={() => exportLibrary()}
+            >
+              <FolderDown className="w-2.5 h-2.5" />
+              Sauvegarder
+            </button>
           </div>
         </div>
       </div>
 
       {previewing && previewStatus && previewStatus !== 'done' && (
-        <div className="mt-6 bg-gray-950 rounded-lg p-4 border border-indigo-500/20">
-          <div className="flex justify-between items-center mb-2">
-            <span className="text-sm font-medium text-indigo-400">
-              Génération de la pré-écoute... ({Math.round((previewProgress || 0) * 100)}%)
+        <div className="mt-3 bg-[#1e1e1e] rounded-sm p-3 border border-[#404040]">
+          <div className="flex justify-between items-center mb-1.5">
+            <span className="text-[10px] font-medium text-[#d946ef]">
+              Génération pré-écoute... ({Math.round((previewProgress || 0) * 100)}%)
             </span>
-            <Loader2 className="w-4 h-4 text-indigo-400 animate-spin" />
+            <Loader2 className="w-3 h-3 text-[#d946ef] animate-spin" />
           </div>
-          <div className="w-full bg-gray-800 rounded-full h-1.5 overflow-hidden">
-            <div className="bg-indigo-500 h-1.5 rounded-full transition-all duration-300 relative" style={{ width: `${Math.max(5, (previewProgress || 0) * 100)}%` }}>
-              <div className="absolute inset-0 bg-white/20 animate-pulse"></div>
-            </div>
+          <div className="w-full bg-[#3a3a3a] rounded-sm h-1 overflow-hidden border border-[#404040]">
+            <div className="bg-[#d946ef] h-1 transition-all duration-300" style={{ width: `${Math.max(2, (previewProgress || 0) * 100)}%` }} />
           </div>
         </div>
       )}

@@ -21,15 +21,16 @@ export function CueNotification() {
     return (
       <div className="fixed top-20 left-1/2 -translate-x-1/2 z-50 pointer-events-none animate-pulse">
         <div
-          className="px-6 py-4 rounded-xl backdrop-blur-md border shadow-2xl text-center min-w-[200px]"
+          className="px-6 py-4 rounded-sm backdrop-blur-md border shadow-2xl text-center min-w-[200px]"
           style={{
-            backgroundColor: cue.visual_color + '20',
-            borderColor: cue.visual_color + '60',
-            boxShadow: `0 0 40px ${cue.visual_color}40`,
+            backgroundColor: `#2a2a2a`,
+            borderColor: cue.visual_color,
+            borderWidth: '2px',
+            boxShadow: `0 0 30px ${cue.visual_color}60, inset 0 0 60px ${cue.visual_color}15`,
           }}
         >
           {cue.message && (
-            <div className="text-white font-bold text-lg mb-1">{cue.message}</div>
+            <div className="text-[#d1d5db] font-bold text-lg mb-1">{cue.message}</div>
           )}
           <div
             className="text-5xl font-black tabular-nums"
@@ -37,7 +38,7 @@ export function CueNotification() {
           >
             {remaining}
           </div>
-          <div className="text-xs text-white/50 mt-1 uppercase tracking-wider">
+          <div className="text-xs text-[#9ca3af] mt-1 uppercase tracking-wider font-mono">
             {cue.type.replace('_', ' ')}
           </div>
         </div>
@@ -56,21 +57,22 @@ export function CueNotification() {
     return (
       <div className="fixed top-20 left-1/2 -translate-x-1/2 z-50 pointer-events-none animate-pulse">
         <div
-          className="px-6 py-4 rounded-xl backdrop-blur-md border shadow-2xl text-center min-w-[200px]"
+          className="px-6 py-4 rounded-sm backdrop-blur-md border shadow-2xl text-center min-w-[200px]"
           style={{
-            backgroundColor: color + '20',
-            borderColor: color + '60',
-            boxShadow: `0 0 40px ${color}40`,
+            backgroundColor: `#2a2a2a`,
+            borderColor: color,
+            borderWidth: '2px',
+            boxShadow: `0 0 30px ${color}60, inset 0 0 60px ${color}15`,
           }}
         >
-          <div className="text-white font-bold text-lg mb-1">{section.label}</div>
+          <div className="text-[#d1d5db] font-bold text-lg mb-1">{section.label}</div>
           <div
             className="text-5xl font-black tabular-nums"
             style={{ color }}
           >
             {remaining}
           </div>
-          <div className="text-xs text-white/50 mt-1 uppercase tracking-wider">
+          <div className="text-xs text-[#9ca3af] mt-1 uppercase tracking-wider font-mono">
             Section
           </div>
         </div>

@@ -25,8 +25,8 @@ function App() {
   return (
     <ErrorBoundary>
       <div
-        className={`h-screen bg-[#0a0a14] text-[#e0e0ff] flex flex-col font-sans overflow-hidden transition-all duration-500 ${
-          worshipMode === 'prayer' ? 'ring-4 ring-inset ring-violet-500/30 shadow-[inset_0_0_120px_rgba(139,92,246,0.2)]' : ''
+        className={`h-screen bg-[#1e1e1e] text-[#ffffff] flex flex-col font-sans overflow-hidden transition-all duration-500 ${
+          worshipMode === 'prayer' ? 'ring-2 ring-inset ring-[#d946ef]/20' : ''
         }`}
       >
       <CueNotification />
@@ -50,24 +50,24 @@ function App() {
                 {isLoading ? (
                   <div className="flex flex-col items-center justify-center text-center max-w-md gap-4">
                     <Loader2 className="h-10 w-10 text-primary animate-spin" />
-                    <h2 className="text-xl font-semibold text-[#8888aa]">Chargement des pistes…</h2>
+                    <h2 className="text-xl font-semibold text-[#d1d5db]">Chargement des pistes…</h2>
                     <div className="w-64">
-                      <div className="h-2 bg-[#1a1a33] rounded-full overflow-hidden">
+                      <div className="h-2 bg-[#2a2a2a] rounded-sm overflow-hidden">
                         <div
-                          className="h-full bg-primary transition-all duration-300 rounded-full"
+                          className="h-full bg-[#d946ef] transition-all duration-300 rounded-sm"
                           style={{ width: `${Math.round(loadingProgress * 100)}%` }}
                         />
                       </div>
-                      <p className="text-xs text-[#555566] mt-2">{Math.round(loadingProgress * 100)}%</p>
+                      <p className="text-xs text-[#9ca3af] mt-2">{Math.round(loadingProgress * 100)}%</p>
                     </div>
                   </div>
                 ) : (
                   <div className="flex flex-col items-center justify-center text-center max-w-md gap-4">
-                    <div className="h-16 w-16 bg-[#1a1a33] rounded-2xl flex items-center justify-center">
-                      <Music className="h-8 w-8 text-[#4a4a8a]" />
+                    <div className="h-16 w-16 bg-[#2a2a2a] rounded-sm flex items-center justify-center">
+                      <Music className="h-8 w-8 text-[#9ca3af]" />
                     </div>
-                    <h2 className="text-xl font-semibold text-[#8888aa]">Aucun chant chargé</h2>
-                    <p className="text-sm text-[#555566]">Sélectionnez un chant depuis la bibliothèque pour commencer.</p>
+                    <h2 className="text-xl font-semibold text-[#d1d5db]">Aucun chant chargé</h2>
+                    <p className="text-sm text-[#9ca3af]">Sélectionnez un chant depuis la bibliothèque pour commencer.</p>
                   </div>
                 )}
               </div>
