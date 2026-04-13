@@ -1,0 +1,26 @@
+{
+  "title": "Test Song",
+  "artist": "Test Artist",
+  "bpm": 120.0,
+  "key": "C",
+  "duration": 180.5,
+  "stems": ["vocals", "drums", "bass", "other"],
+  "sections": [
+    {
+      "id": "s1",
+      "label": "Intro",
+      "start": 0.0,
+      "end": 30.0,
+      "type": "auto",
+      "color": "#FF6B6B"
+    },
+    {
+      "id": "s2",
+      "label": "Verse",
+      "start": 30.0,
+      "end": 90.0,
+      "type": "manual",
+      "color": "#4ECDC4"
+    }
+  ]
+}
