@@ -1,0 +1,56 @@
+
+magentaRT research API
+
+exploring ways to jam • real-time streaming with http/ws • custom fine-tune model-switching support
+research project
+need help? if you have issues when duplicating this space (fresh docker builds always surface fun new problems), or would like to play with the iOS app, please reach out in discord: https://discord.gg/T8HVqwQw6T
+📅 1/24/2025 update
+server-side crossfading
+
+overhauled all functionality now that magenta-realtime's system.py handles crossfading server-side. this simplifies client implementations significantly - no more client-side audio buffer management needed for smooth transitions.
+updated endpoints & tester
+
+    refreshed all HTTP endpoints to work with the new crossfading behavior
+    updated the HTML web tester at /tester for the simplified flow
+    streamlined the websockets route at /ws/jam (audio injection still planned)
+
+gradio/FastRTC experiment
+
+implemented first working test for running magenta-realtime inside a gradio app using fastrtc_magenta.py. this opens the door for potential huggingface spaces integration with native gradio UI. note: the web tester is still the recommended interface for now - the gradio integration is experimental and style updates don't affect generation yet.
+
+TODO: audio injection via websockets and an implementation of that in the html tester/gradio app
+what this is
+
+this API serves google's magentaRT in two distinct ways. first, as a backend for our iOS app (the untitled jamming app) where users create initial loops with stability ai's stable-audio-open-small and then MagentaRT uses the combined audio as context. second, as a standalone web interface that connects directly to magentaRT via websockets without any audio context.
+
+both modes support switching between base models and custom fine-tunes hosted on Hugging Face. this is designed as a template space for duplication, letting you experiment with real-time music generation outside of google colab.
+
+this is meant to be duplicated to your own GPU-enabled space since the iOS app is still in active development and doesn't have funding to support multiple concurrent users yet.
+hardware requirements: optimal performance requires an L40S GPU (48GB VRAM) for real-time streaming. L4 24GB almost works but will not achieve real-time performance (if someone knows an optimization that will solve this, please let me know).
+environment variables (optional, but helpful)
+
+you can boot this Space directly into your own finetune by setting the variables below in Settings → Variables and secrets → Variables. if you don't set them, you can still select models at runtime using /model/select from the frontend/API.
+Quick start: set these to make a finetune the default on boot:
+
+    MRT_CKPT_REPO → thepatch/magenta-ft
+    MRT_CKPT_STEP → 1863001
+    MRT_SIZE → large
+
+those values correspond to the example finetune in this repo (checkpoint_1863001.tgz on top of the large base).
+name 	what it does 	example 	when to set
+MRT_CKPT_REPO 	huggingface repo ID that hosts your finetune checkpoints/assets. 	thepatch/magenta-ft 	set to make this finetune the default on boot.
+MRT_CKPT_STEP 	checkpoint step number to load on boot. 	1863001 	set if you want a specific checkpoint preselected.
+MRT_SIZE 	base model family used by the finetune (e.g., large). 	large 	set to match the base you finetuned from.
+SPACE_MODE 	controls readiness behavior: serve (GPU, ready to generate) vs template (CPU template for duplication). If unset, the server auto-detects. 	serve or template 	set for explicit behavior; otherwise it falls back to auto-detection.
+alternative: select a model at runtime via API
+
+curl -X POST https://<your-space>.hf.space/model/select \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "ckpt_repo": "thepatch/magenta-ft",
+    "ckpt_step": 1863001,
+    "size": "large",
+    "prewarm": true
+  }'
+
+when you call prewarm:true, the backend performs a warmup before returning, so the first jam starts hot.

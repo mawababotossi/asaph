@@ -1,0 +1,79 @@
+import { usePlayerStore } from "../../store/playerStore"
+import type { StemName } from "../../types"
+import { Fader } from "./Fader"
+import { PanKnob } from "./PanKnob"
+
+const STEM_COLORS: Record<StemName, string> = {
+  vocals:  '#63b3ed',
+  drums:   '#ed8936',
+  bass:    '#48bb78',
+  guitar:  '#ed64a6',
+  piano:   '#9f7aea',
+  other:   '#ecc94b',
+}
+
+interface ChannelStripProps {
+  stem: StemName;
+}
+
+export function ChannelStrip({ stem }: ChannelStripProps) {
+  const storeStem = usePlayerStore(state => state.stems[stem])
+  const setVolume = usePlayerStore(state => state.setStemVolume)
+  const setPan = usePlayerStore(state => state.setStemPan)
+  const toggleMute = usePlayerStore(state => state.toggleMute)
+  const toggleSolo = usePlayerStore(state => state.toggleSolo)
+
+  const color = STEM_COLORS[stem]
+  const label = stem.charAt(0).toUpperCase() + stem.slice(1)
+  const isMuted = storeStem.muted
+
+  return (
+    <div className="flex flex-col items-center gap-2 flex-1 min-w-[90px] px-2 py-2">
+      {/* S / M buttons */}
+      <div className="flex gap-1.5">
+        <button 
+          onClick={() => toggleSolo(stem)}
+          className={`w-7 h-6 rounded-sm flex items-center justify-center text-[10px] font-bold transition-colors ${
+            storeStem.solo 
+              ? 'bg-amber-500 text-black' 
+              : 'bg-[#20202d] text-[#666688] hover:bg-[#28283a] hover:text-[#aaaacc]'
+          }`}
+        >
+          S
+        </button>
+        <button 
+          onClick={() => toggleMute(stem)}
+          className={`w-7 h-6 rounded-sm flex items-center justify-center text-[10px] font-bold transition-colors ${
+            storeStem.muted 
+              ? 'bg-red-500 text-black' 
+              : 'bg-[#20202d] text-[#666688] hover:bg-[#28283a] hover:text-[#aaaacc]'
+          }`}
+        >
+          M
+        </button>
+      </div>
+
+      <PanKnob
+        value={storeStem.pan}
+        onChange={(val) => setPan(stem, val)}
+        color={color}
+      />
+
+      <Fader
+        value={storeStem.volume} 
+        onChange={(val) => setVolume(stem, val)} 
+        color={color} 
+        isMuted={isMuted} 
+      />
+
+      {/* Label and Value */}
+      <div className="flex flex-col items-center mt-1">
+         <span className={`text-[10px] font-bold uppercase tracking-widest ${isMuted ? 'text-[#555577] line-through' : 'text-[#aaaabb]'}`}>{label}</span>
+         {/* Small volume indicator text */}
+         <span className="text-[9px] font-mono text-[#555577] mt-0.5 bg-black/30 px-1.5 py-0.5 rounded opacity-0 group-hover:opacity-100 transition-opacity">
+            {storeStem.volume}%
+         </span>
+      </div>
+    </div>
+  )
+}

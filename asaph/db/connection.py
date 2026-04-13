@@ -1,0 +1,50 @@
+"""Gestionnaire de connexion SQLite async.
+
+Fournit un context manager et une dépendance FastAPI pour l'injection
+de la connexion DB dans les routes et services.
+"""
+
+from __future__ import annotations
+
+import logging
+from contextlib import asynccontextmanager
+from typing import AsyncIterator
+
+import aiosqlite
+
+from ..config import get_settings
+
+log = logging.getLogger(__name__)
+
+
+@asynccontextmanager
+async def get_db() -> AsyncIterator[aiosqlite.Connection]:
+    """Context manager pour une connexion SQLite.
+
+    Usage::
+
+        async with get_db() as db:
+            await db.execute("SELECT ...")
+    """
+    settings = get_settings()
+    db = await aiosqlite.connect(str(settings.db_path))
+    db.row_factory = aiosqlite.Row
+    await db.execute("PRAGMA journal_mode=WAL")
+    await db.execute("PRAGMA foreign_keys=ON")
+    try:
+        yield db
+    finally:
+        await db.close()
+
+
+async def db_dependency() -> AsyncIterator[aiosqlite.Connection]:
+    """Dépendance FastAPI pour injecter la connexion DB.
+
+    Usage dans une route::
+
+        @router.get("/songs")
+        async def get_songs(db: aiosqlite.Connection = Depends(db_dependency)):
+            ...
+    """
+    async with get_db() as db:
+        yield db

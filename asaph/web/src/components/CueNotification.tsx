@@ -1,0 +1,82 @@
+import { usePlayerStore } from '../store/playerStore'
+
+export function CueNotification() {
+  const activeCueId = usePlayerStore(state => state.activeCueId)
+  const upcomingSectionId = usePlayerStore(state => state.upcomingSectionId)
+  const cues = usePlayerStore(state => state.currentSongCues)
+  const sections = usePlayerStore(state => state.currentSongSections)
+  const currentTime = usePlayerStore(state => state.currentTime)
+  const cuesEnabled = usePlayerStore(state => state.cuesEnabled)
+
+  // Don't show any countdown if cues are disabled
+  if (!cuesEnabled) return null
+
+  // Priority: manual cues first, then section transitions
+  if (activeCueId) {
+    const cue = cues.find(c => c.id === activeCueId)
+    if (!cue) return null
+
+    const remaining = Math.max(0, Math.ceil(cue.timestamp - currentTime))
+
+    return (
+      <div className="fixed top-20 left-1/2 -translate-x-1/2 z-50 pointer-events-none animate-pulse">
+        <div
+          className="px-6 py-4 rounded-xl backdrop-blur-md border shadow-2xl text-center min-w-[200px]"
+          style={{
+            backgroundColor: cue.visual_color + '20',
+            borderColor: cue.visual_color + '60',
+            boxShadow: `0 0 40px ${cue.visual_color}40`,
+          }}
+        >
+          {cue.message && (
+            <div className="text-white font-bold text-lg mb-1">{cue.message}</div>
+          )}
+          <div
+            className="text-5xl font-black tabular-nums"
+            style={{ color: cue.visual_color }}
+          >
+            {remaining}
+          </div>
+          <div className="text-xs text-white/50 mt-1 uppercase tracking-wider">
+            {cue.type.replace('_', ' ')}
+          </div>
+        </div>
+      </div>
+    )
+  }
+
+  // Section transition countdown
+  if (upcomingSectionId) {
+    const section = sections.find(s => s.id === upcomingSectionId)
+    if (!section) return null
+
+    const remaining = Math.max(0, Math.ceil(section.start - currentTime))
+    const color = section.color || '#4ECDC4'
+
+    return (
+      <div className="fixed top-20 left-1/2 -translate-x-1/2 z-50 pointer-events-none animate-pulse">
+        <div
+          className="px-6 py-4 rounded-xl backdrop-blur-md border shadow-2xl text-center min-w-[200px]"
+          style={{
+            backgroundColor: color + '20',
+            borderColor: color + '60',
+            boxShadow: `0 0 40px ${color}40`,
+          }}
+        >
+          <div className="text-white font-bold text-lg mb-1">{section.label}</div>
+          <div
+            className="text-5xl font-black tabular-nums"
+            style={{ color }}
+          >
+            {remaining}
+          </div>
+          <div className="text-xs text-white/50 mt-1 uppercase tracking-wider">
+            Section
+          </div>
+        </div>
+      </div>
+    )
+  }
+
+  return null
+}

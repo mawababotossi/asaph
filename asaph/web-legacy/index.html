@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="Asaph — Worship Stem Player">
+  <title>Asaph — Worship Stem Player</title>
+  <link rel="stylesheet" href="css/asaph.css">
+</head>
+<body>
+
+<div class="app" id="app">
+
+  <!-- ===== Top Bar (Prime style) ===== -->
+  <header class="topbar">
+    <div class="topbar__left">
+      <div class="topbar__bpm">
+        <span class="topbar__bpm-value" id="meta-bpm">—</span>
+        <span class="topbar__bpm-label">BPM</span>
+      </div>
+      <div class="topbar__sig">4/4</div>
+    </div>
+
+    <div class="topbar__center">
+      <div class="topbar__timer" id="meta-time-current">0:00</div>
+      <div class="topbar__timer-sub">
+        <span id="meta-time-range">0:00 / 0:00</span>
+      </div>
+    </div>
+
+    <div class="topbar__transport">
+      <button class="topbar-btn" id="btn-prev-section" title="Section prec. [">⏮</button>
+      <button class="topbar-btn" id="btn-backward" title="-5s">⏪</button>
+      <button class="topbar-btn topbar-btn--play" id="btn-play" title="Play / Pause">▶</button>
+      <button class="topbar-btn" id="btn-forward" title="+5s">⏩</button>
+      <button class="topbar-btn" id="btn-next-section" title="Section suiv. ]">⏭</button>
+    </div>
+
+    <div class="topbar__right">
+      <button class="topbar-btn topbar-btn--loop" id="btn-loop" title="Loop (L)">⟳</button>
+      <span class="topbar__key" id="meta-key">—</span>
+      <nav class="topbar__nav">
+        <button class="tab-btn tab-btn--active" data-view="player" id="tab-player">PLAYER</button>
+        <button class="tab-btn" data-view="library" id="tab-library">LIBRARY</button>
+      </nav>
+    </div>
+  </header>
+
+  <!-- ===== VIEW: Player ===== -->
+  <div class="view view--player" id="view-player">
+
+    <!-- Song carousel -->
+    <div class="carousel" id="song-carousel">
+      <div class="carousel__track" id="carousel-track">
+        <!-- Song thumbnails rendered by JS -->
+      </div>
+    </div>
+
+    <!-- Player content -->
+    <div class="player-content" id="player-content" style="display:none;">
+
+      <!-- Section markers + Waveform -->
+      <div class="waveform-area">
+        <div class="section-timeline" id="section-bar">
+          <!-- Section blocks rendered by JS -->
+        </div>
+        <div class="master-waveform" id="master-waveform">
+          <canvas class="master-waveform__canvas" id="master-waveform-canvas"></canvas>
+          <div class="master-waveform__playhead" id="playhead"></div>
+          <div class="master-waveform__sections" id="waveform-sections"></div>
+          <!-- Seek overlay -->
+          <div class="master-waveform__seek" id="waveform-seek"></div>
+        </div>
+      </div>
+
+      <!-- Mixer (vertical faders) -->
+      <div class="mixer" id="mixer">
+        <div class="mixer__channels" id="mixer-channels">
+          <!-- Fader channels rendered by JS -->
+        </div>
+        <div class="mixer__master">
+          <div class="mixer__master-inner">
+            <button class="channel__solo-btn" id="master-mute" title="Mute Master">M</button>
+            <div class="fader-track">
+              <input type="range" class="fader fader--master" id="master-fader"
+                     min="0" max="100" value="100" orient="vertical">
+              <div class="fader-track__fill fader-track__fill--master" id="master-fader-fill"></div>
+            </div>
+            <span class="channel__label channel__label--master">Master</span>
+          </div>
+        </div>
+      </div>
+
+    </div>
+
+    <!-- Player empty state -->
+    <div class="player-empty" id="player-empty">
+      <div class="player-empty__icon">🎵</div>
+      <div class="player-empty__text">Selectionnez un chant pour commencer</div>
+    </div>
+
+  </div>
+
+  <!-- ===== VIEW: Library ===== -->
+  <div class="view view--library" id="view-library" style="display:none;">
+    <div class="library-header">
+      <h2 class="library-header__title">Mes chants</h2>
+      <button class="btn btn--primary" id="btn-import-lib">+ Importer</button>
+    </div>
+    <div class="library-grid" id="library-grid">
+      <!-- Song cards rendered by JS -->
+    </div>
+    <div class="library-empty" id="library-empty">
+      <div class="library-empty__icon">🎵</div>
+      <div class="library-empty__text">Importez un chant pour commencer</div>
+    </div>
+  </div>
+
+</div>
+
+<!-- Import Modal -->
+<div class="modal-overlay" id="import-modal">
+  <div class="modal">
+    <div class="modal__title">Importer un chant</div>
+    <div class="modal__drop-zone" id="drop-zone">
+      <div>Glissez un fichier ici</div>
+      <div style="margin-top:8px; font-size:12px; color:var(--text-muted);">MP3, WAV, M4A, FLAC, MP4, OGG</div>
+      <input type="file" id="file-input" accept="audio/*,video/*">
+    </div>
+    <div class="modal__fields">
+      <input class="modal__input" id="input-title" type="text" placeholder="Titre (optionnel)">
+      <input class="modal__input" id="input-artist" type="text" placeholder="Artiste (optionnel)">
+    </div>
+    <div class="modal__actions">
+      <button class="btn btn--ghost" id="btn-cancel-import">Annuler</button>
+      <button class="btn btn--primary" id="btn-confirm-import" disabled>Importer</button>
+    </div>
+  </div>
+</div>
+
+<script src="js/utils.js"></script>
+<script src="js/api-client.js"></script>
+<script src="js/stem-player.js"></script>
+<script src="js/waveform.js"></script>
+<script src="js/section-bar.js"></script>
+<script src="js/transport.js"></script>
+<script src="js/song-library.js"></script>
+<script src="js/app.js"></script>
+
+</body>
+</html>

@@ -1,0 +1,40 @@
+{
+  "permissions": {
+    "allow": [
+      "WebSearch",
+      "WebFetch(domain:www.bandlab.com)",
+      "WebFetch(domain:loopcommunity.com)",
+      "WebFetch(domain:www.multitracks.com)",
+      "Bash(sqlite3:*)",
+      "Bash(ffprobe:*)",
+      "Bash(find:*)",
+      "mcp__ide__getDiagnostics",
+      "Bash(/media/tym/54971b6d-8afb-491d-832c-93faca387626/tym/Lab/Asaph/venv/bin/python:*)",
+      "Bash(npx vite build:*)",
+      "Bash(python -c:*)",
+      "Bash(ls:*)",
+      "Bash(npm run build:*)",
+      "Bash(/media/tym/54971b6d-8afb-491d-832c-93faca387626/tym/Lab/Asaph/.venv/bin/python:*)",
+      "Bash(source:*)",
+      "Bash(pip install:*)",
+      "Bash(wc:*)",
+      "Bash(/media/tym/54971b6d-8afb-491d-832c-93faca387626/tym/Lab/Asaph/venv/bin/pip install torchcodec)",
+      "Bash(npx tsc:*)",
+      "Bash(/media/tym/54971b6d-8afb-491d-832c-93faca387626/tym/Lab/Asaph/venv/bin/pip:*)",
+      "WebFetch(domain:tonejs.github.io)",
+      "Bash(python3:*)",
+      "Bash(npm ls:*)",
+      "Bash(npm install:*)",
+      "Bash(npm view:*)",
+      "Bash(rtk git status:*)",
+      "Bash(rtk du:*)",
+      "WebFetch(domain:github.com)",
+      "WebFetch(domain:colab.research.google.com)",
+      "WebFetch(domain:ai.meta.com)",
+      "Bash(rtk git branch:*)",
+      "Bash(rtk git add .)",
+      "Bash(rtk git commit:*)",
+      "Bash(rtk git add:*)"
+    ]
+  }
+}

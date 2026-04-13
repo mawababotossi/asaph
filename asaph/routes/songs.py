@@ -14,7 +14,7 @@ from pydantic import BaseModel
 from ..core.background_tasks import create_safe_task
 from ..core.file_validator import validate_media_file
 from ..db.connection import db_dependency
-from ..models import Song, SeparationJob, SongSection
+from ..models import BandCue, CueType, Song, SeparationJob, SongSection
 from ..repositories.song_repo import SongRepository
 from ..repositories.job_repo import JobRepository
 from ..services.song_service import process_song
@@ -41,6 +41,20 @@ class SectionUpdate(BaseModel):
     end: float | None = None
     type: str | None = None
     color: str | None = None
+
+class CueCreate(BaseModel):
+    timestamp: float
+    type: CueType = CueType.custom
+    message: str = ""
+    countdown_seconds: int = 4
+    visual_color: str = "#FF6B6B"
+
+class CueUpdate(BaseModel):
+    timestamp: float | None = None
+    type: CueType | None = None
+    message: str | None = None
+    countdown_seconds: int | None = None
+    visual_color: str | None = None
 
 
 # --- Endpoints ---------------------------------------------------------------
@@ -230,6 +244,90 @@ async def redetect_song_sections(
     from ..services.song_service import redetect_sections
     sections = await redetect_sections(song_id)
     return [s.model_dump() for s in sections]
+
+
+# --- Band Cues ---------------------------------------------------------------
+
+@router.post("/songs/{song_id}/cues")
+async def add_cue(
+    song_id: str,
+    body: CueCreate,
+    db: aiosqlite.Connection = Depends(db_dependency),
+):
+    """Ajoute un cue à un chant."""
+    repo = SongRepository(db)
+    song = await repo.get_by_id(song_id)
+
+    from ..models import _uuid
+    cue = BandCue(
+        id=_uuid(),
+        timestamp=body.timestamp,
+        type=body.type,
+        message=body.message,
+        countdown_seconds=body.countdown_seconds,
+        visual_color=body.visual_color,
+    )
+    song.cues.append(cue)
+    song.cues.sort(key=lambda c: c.timestamp)
+    await repo.update_cues(song_id, song.cues)
+    return cue.model_dump()
+
+
+@router.put("/songs/{song_id}/cues")
+async def update_cues_bulk(
+    song_id: str,
+    cues: list[BandCue],
+    db: aiosqlite.Connection = Depends(db_dependency),
+):
+    """Met à jour tous les cues d'un chant."""
+    repo = SongRepository(db)
+    await repo.get_by_id(song_id)
+    await repo.update_cues(song_id, cues)
+    return {"ok": True}
+
+
+@router.put("/songs/{song_id}/cues/{cue_id}")
+async def update_cue(
+    song_id: str,
+    cue_id: str,
+    body: CueUpdate,
+    db: aiosqlite.Connection = Depends(db_dependency),
+):
+    """Met à jour un cue d'un chant."""
+    repo = SongRepository(db)
+    song = await repo.get_by_id(song_id)
+
+    found = False
+    for c in song.cues:
+        if c.id == cue_id:
+            updates = body.model_dump(exclude_unset=True)
+            for k, v in updates.items():
+                if hasattr(c, k):
+                    setattr(c, k, v)
+            found = True
+            break
+
+    if not found:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=404, detail="Cue non trouvé")
+
+    song.cues.sort(key=lambda c: c.timestamp)
+    await repo.update_cues(song_id, song.cues)
+    return {"ok": True}
+
+
+@router.delete("/songs/{song_id}/cues/{cue_id}")
+async def delete_cue(
+    song_id: str,
+    cue_id: str,
+    db: aiosqlite.Connection = Depends(db_dependency),
+):
+    """Supprime un cue d'un chant."""
+    repo = SongRepository(db)
+    song = await repo.get_by_id(song_id)
+    song.cues = [c for c in song.cues if c.id != cue_id]
+    await repo.update_cues(song_id, song.cues)
+    return {"ok": True}
 
 
 @router.delete("/songs/{song_id}")
