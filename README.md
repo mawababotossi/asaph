@@ -59,36 +59,18 @@ Asaph est une application d'accompagnement musical conçue pour les petites égl
 #### Backend (FastAPI — port 8000)
 
 ```bash
-# Production
-python -m asaph
-
-# Développement (hot-reload)
-uvicorn asaph.server:app --reload --host 0.0.0.0 --port 8000
+source venv/bin/activate && python -m asaph
 ```
 
-#### Frontend (Vite dev — port 5173)
+### 2. Frontend (Vite dev — port 5173)
 
 ```bash
-cd asaph/web
-npm install  # première fois uniquement
-npm run dev
+cd asaph/web && npm run dev
+
+NODE_ENV=development npm run dev 
 ```
 
-</details>
-
-### 📋 Logs
-
-Les logs sont disponibles dans `/tmp/` :
-- Backend (prod) : `/tmp/asaph-backend.log`
-- Frontend (prod) : `/tmp/asaph-frontend.log`
-- Backend (dev) : `/tmp/asaph-backend-dev.log`
-- Frontend (dev) : `/tmp/asaph-frontend-dev.log`
-
-```bash
-# Suivre les logs en temps réel
-tail -f /tmp/asaph-backend-dev.log
-tail -f /tmp/asaph-frontend-dev.log
-```
+L'application est accessible sur `http://localhost:5173`.
 
 ---
 

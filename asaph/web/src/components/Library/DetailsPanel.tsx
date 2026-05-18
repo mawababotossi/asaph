@@ -15,8 +15,8 @@ export function DetailsPanel({ song, job, onLoad, onDelete, onExport }: DetailsP
     return (
       <div className="flex flex-col items-center justify-center h-full text-center px-4">
         <Music2 className="w-12 h-12 text-[#404040] mb-3" />
-        <p className="text-[10px] text-[#9ca3af]">Sélectionnez un chant</p>
-        <p className="text-[9px] text-[#6b7280] mt-1">pour voir les détails</p>
+        <p className="text-sm text-[#9ca3af]">Sélectionnez un chant</p>
+        <p className="text-xs text-[#6b7280] mt-1">pour voir les détails</p>
       </div>
     )
   }
@@ -30,7 +30,7 @@ export function DetailsPanel({ song, job, onLoad, onDelete, onExport }: DetailsP
     <div className="flex flex-col h-full">
       {/* Header */}
       <div className="h-6 bg-[#2a2a2a] border-b border-[#404040] flex items-center px-3 shrink-0">
-        <span className="text-[9px] font-medium text-[#9ca3af] uppercase tracking-wider">
+        <span className="text-sm font-medium text-[#9ca3af] uppercase tracking-wider">
           Détails
         </span>
       </div>
@@ -55,10 +55,10 @@ export function DetailsPanel({ song, job, onLoad, onDelete, onExport }: DetailsP
 
         {/* Title & Artist */}
         <div>
-          <h3 className="text-xs font-medium text-[#d1d5db] mb-0.5 line-clamp-2">
+          <h3 className="text-base font-medium text-[#d1d5db] mb-0.5 line-clamp-2">
             {song.title}
           </h3>
-          <p className="text-[10px] text-[#9ca3af]">
+          <p className="text-sm text-[#9ca3af]">
             {song.artist || 'Artiste inconnu'}
           </p>
         </div>
@@ -67,40 +67,40 @@ export function DetailsPanel({ song, job, onLoad, onDelete, onExport }: DetailsP
         <div className="grid grid-cols-2 gap-2">
           <div className="bg-[#2a2a2a] border border-[#404040] rounded-sm p-2">
             <div className="flex items-center gap-1.5 mb-1">
-              <Music2 className="w-2.5 h-2.5 text-[#d946ef]" />
-              <span className="text-[8px] text-[#6b7280] uppercase tracking-wider">BPM</span>
+              <Music2 className="w-3 h-3 text-[#d946ef]" />
+              <span className="text-xs text-[#6b7280] uppercase tracking-wider">BPM</span>
             </div>
-            <span className="text-[11px] font-mono text-[#d1d5db]">
+            <span className="text-base font-mono text-[#d1d5db]">
               {song.bpm ? Math.round(song.bpm) : '—'}
             </span>
           </div>
 
           <div className="bg-[#2a2a2a] border border-[#404040] rounded-sm p-2">
             <div className="flex items-center gap-1.5 mb-1">
-              <Disc className="w-2.5 h-2.5 text-[#d946ef]" />
-              <span className="text-[8px] text-[#6b7280] uppercase tracking-wider">Tonalité</span>
+              <Disc className="w-3 h-3 text-[#d946ef]" />
+              <span className="text-xs text-[#6b7280] uppercase tracking-wider">Tonalité</span>
             </div>
-            <span className="text-[11px] font-mono text-[#d1d5db]">
+            <span className="text-base font-mono text-[#d1d5db]">
               {song.key || '—'}
             </span>
           </div>
 
           <div className="bg-[#2a2a2a] border border-[#404040] rounded-sm p-2">
             <div className="flex items-center gap-1.5 mb-1">
-              <Clock className="w-2.5 h-2.5 text-[#d946ef]" />
-              <span className="text-[8px] text-[#6b7280] uppercase tracking-wider">Durée</span>
+              <Clock className="w-3 h-3 text-[#d946ef]" />
+              <span className="text-xs text-[#6b7280] uppercase tracking-wider">Durée</span>
             </div>
-            <span className="text-[11px] font-mono text-[#d1d5db]">
+            <span className="text-base font-mono text-[#d1d5db]">
               {formatDuration(song.duration)}
             </span>
           </div>
 
           <div className="bg-[#2a2a2a] border border-[#404040] rounded-sm p-2">
             <div className="flex items-center gap-1.5 mb-1">
-              <Calendar className="w-2.5 h-2.5 text-[#d946ef]" />
-              <span className="text-[8px] text-[#6b7280] uppercase tracking-wider">Ajouté</span>
+              <Calendar className="w-3 h-3 text-[#d946ef]" />
+              <span className="text-xs text-[#6b7280] uppercase tracking-wider">Ajouté</span>
             </div>
-            <span className="text-[9px] font-mono text-[#d1d5db]">
+            <span className="text-sm font-mono text-[#d1d5db]">
               {new Date(song.created_at).toLocaleDateString('fr-FR', {
                 day: '2-digit',
                 month: '2-digit',
@@ -112,14 +112,14 @@ export function DetailsPanel({ song, job, onLoad, onDelete, onExport }: DetailsP
 
         {/* Stems */}
         <div>
-          <span className="text-[8px] text-[#6b7280] uppercase tracking-wider block mb-1.5">
+          <span className="text-xs text-[#6b7280] uppercase tracking-wider block mb-1.5">
             Pistes ({song.stems.length})
           </span>
           <div className="flex flex-wrap gap-1">
             {song.stems.map(stem => (
               <span
                 key={stem}
-                className="text-[9px] font-mono bg-[#3a3a3a] text-[#9ca3af] px-1.5 py-0.5 rounded-sm"
+                className="text-sm font-mono bg-[#3a3a3a] text-[#9ca3af] px-2 py-1 rounded-sm"
               >
                 {stem}
               </span>
@@ -133,10 +133,10 @@ export function DetailsPanel({ song, job, onLoad, onDelete, onExport }: DetailsP
             {isProcessing ? (
               <div className="space-y-1.5">
                 <div className="flex justify-between items-center">
-                  <span className="text-[9px] text-[#d946ef] uppercase font-medium">
+                  <span className="text-xs text-[#d946ef] uppercase font-medium">
                     {song.status}
                   </span>
-                  <span className="text-[9px] text-[#9ca3af] font-mono">{progressPercent}%</span>
+                  <span className="text-xs text-[#9ca3af] font-mono">{progressPercent}%</span>
                 </div>
                 <div className="w-full bg-[#3a3a3a] rounded-sm h-1 overflow-hidden">
                   <div
@@ -146,7 +146,7 @@ export function DetailsPanel({ song, job, onLoad, onDelete, onExport }: DetailsP
                 </div>
               </div>
             ) : isError ? (
-              <p className="text-[9px] text-[#ff6b35]">
+              <p className="text-sm text-[#ff6b35]">
                 {job?.error || song.error || 'Erreur inconnue'}
               </p>
             ) : null}
@@ -159,7 +159,7 @@ export function DetailsPanel({ song, job, onLoad, onDelete, onExport }: DetailsP
         <button
           onClick={() => onLoad(song)}
           disabled={!isReady}
-          className="flex-1 h-7 bg-[#d946ef] hover:bg-[#c026d3] disabled:bg-[#3a3a3a] disabled:text-[#6b7280] text-white text-[10px] font-medium rounded-sm transition-colors flex items-center justify-center gap-1.5"
+          className="flex-1 h-7 bg-[#d946ef] hover:bg-[#c026d3] disabled:bg-[#3a3a3a] disabled:text-[#6b7280] text-white text-sm font-medium rounded-sm transition-colors flex items-center justify-center gap-1.5"
         >
           <Play className="w-3 h-3" />
           Charger

@@ -24,10 +24,10 @@ export function SongCard({ song, job, onLoad, onDelete, onExport }: SongCardProp
       {/* Header with title and actions */}
       <div className="flex justify-between items-start mb-3">
         <div className="flex-1 min-w-0 mr-2">
-          <h3 className="text-xs font-medium text-[#d1d5db] group-hover:text-[#d946ef] transition-colors line-clamp-1">
+          <h3 className="text-sm font-medium text-[#d1d5db] group-hover:text-[#d946ef] transition-colors line-clamp-1">
             {song.title}
           </h3>
-          <p className="text-[10px] text-[#9ca3af] line-clamp-1 mt-0.5">
+          <p className="text-xs text-[#9ca3af] line-clamp-1 mt-0.5">
             {song.artist || 'Artiste inconnu'}
           </p>
         </div>
@@ -53,7 +53,7 @@ export function SongCard({ song, job, onLoad, onDelete, onExport }: SongCardProp
 
       {/* Metadata and status */}
       <div className="mt-auto space-y-2">
-        <div className="text-[10px] text-[#9ca3af] flex items-center justify-between gap-2">
+        <div className="text-xs text-[#9ca3af] flex items-center justify-between gap-2">
           <span className="flex items-center gap-1 bg-[#3a3a3a] px-2 py-1 rounded-sm">
             <Music className="w-2.5 h-2.5 text-[#d946ef]" />
             {song.bpm ? `${Math.round(song.bpm)}` : '--'}
@@ -68,10 +68,10 @@ export function SongCard({ song, job, onLoad, onDelete, onExport }: SongCardProp
           isProcessing ? (
             <div className="space-y-1.5">
               <div className="flex justify-between items-center">
-                <span className="text-[#d946ef] capitalize bg-[#d946ef]/10 px-1.5 py-0.5 rounded-sm text-[9px] uppercase tracking-wider font-medium">
+                <span className="text-[#d946ef] capitalize bg-[#d946ef]/10 px-1.5 py-0.5 rounded-sm text-xs uppercase tracking-wider font-medium">
                   {song.status}
                 </span>
-                <span className="text-[#9ca3af] text-[9px] font-mono">{progressPercent}%</span>
+                <span className="text-[#9ca3af] text-xs font-mono">{progressPercent}%</span>
               </div>
               <div className="w-full bg-[#3a3a3a] rounded-sm h-1 overflow-hidden border border-[#404040]">
                 <div
@@ -81,11 +81,11 @@ export function SongCard({ song, job, onLoad, onDelete, onExport }: SongCardProp
               </div>
             </div>
           ) : isError ? (
-            <div className="w-full bg-[#ff6b35]/10 border border-[#ff6b35]/30 text-[#ff6b35] rounded-sm p-1.5 text-[9px] font-medium text-center">
+            <div className="w-full bg-[#ff6b35]/10 border border-[#ff6b35]/30 text-[#ff6b35] rounded-sm p-1.5 text-xs font-medium text-center">
               {job?.error || song.error || "Erreur"}
             </div>
           ) : (
-            <div className="w-full bg-[#3a3a3a] text-[#6b7280] rounded-sm p-1.5 text-[9px] text-center">
+            <div className="w-full bg-[#3a3a3a] text-[#6b7280] rounded-sm p-1.5 text-xs text-center">
               État inconnu
             </div>
           )

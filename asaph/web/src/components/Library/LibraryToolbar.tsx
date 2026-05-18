@@ -34,14 +34,14 @@ export function LibraryToolbar({
           placeholder="Rechercher..."
           value={searchQuery}
           onChange={(e) => onSearchChange(e.target.value)}
-          className="bg-transparent text-[10px] text-[#d1d5db] placeholder:text-[#6b7280] outline-none flex-1 w-full"
+          className="bg-transparent text-sm text-[#d1d5db] placeholder:text-[#6b7280] outline-none flex-1 w-full"
         />
       </div>
 
       {/* Filters toggle */}
       <button
         onClick={() => setShowFilters(!showFilters)}
-        className={`h-6 px-2 rounded-sm text-[10px] font-medium transition-colors flex items-center gap-1 ${
+        className={`h-6 px-2 rounded-sm text-sm font-medium transition-colors flex items-center gap-1 ${
           showFilters
             ? 'bg-[#d946ef] text-white'
             : 'bg-[#3a3a3a] text-[#9ca3af] hover:bg-[#4a4a4a] hover:text-[#d1d5db]'
@@ -58,7 +58,7 @@ export function LibraryToolbar({
       <button
         onClick={onImport}
         disabled={importing}
-        className="h-6 px-2 bg-[#d946ef] hover:bg-[#c026d3] disabled:opacity-50 text-white text-[10px] font-medium rounded-sm transition-colors flex items-center gap-1"
+        className="h-6 px-2 bg-[#d946ef] hover:bg-[#c026d3] disabled:opacity-50 text-white text-sm font-medium rounded-sm transition-colors flex items-center gap-1"
       >
         <Upload className="w-3 h-3" />
         {importing ? 'Import...' : 'Importer'}
@@ -66,7 +66,7 @@ export function LibraryToolbar({
 
       <button
         onClick={onPreview}
-        className="h-6 px-2 bg-[#3a3a3a] hover:bg-[#4a4a4a] text-[#d1d5db] text-[10px] font-medium rounded-sm transition-colors flex items-center gap-1"
+        className="h-6 px-2 bg-[#3a3a3a] hover:bg-[#4a4a4a] text-[#d1d5db] text-sm font-medium rounded-sm transition-colors flex items-center gap-1"
       >
         <Music className="w-3 h-3" />
         Preview
@@ -79,7 +79,7 @@ export function LibraryToolbar({
       <button
         onClick={onImportLib}
         disabled={importingLib}
-        className="h-6 px-2 bg-transparent hover:bg-[#3a3a3a] border border-[#404040] text-[#9ca3af] hover:text-[#d1d5db] text-[9px] font-medium rounded-sm transition-colors flex items-center gap-1"
+        className="h-6 px-2 bg-transparent hover:bg-[#3a3a3a] border border-[#404040] text-[#9ca3af] hover:text-[#d1d5db] text-sm font-medium rounded-sm transition-colors flex items-center gap-1"
       >
         <FolderUp className="w-2.5 h-2.5" />
         Restaurer
@@ -87,7 +87,7 @@ export function LibraryToolbar({
 
       <button
         onClick={onExportLib}
-        className="h-6 px-2 bg-transparent hover:bg-[#3a3a3a] border border-[#404040] text-[#9ca3af] hover:text-[#d1d5db] text-[9px] font-medium rounded-sm transition-colors flex items-center gap-1"
+        className="h-6 px-2 bg-transparent hover:bg-[#3a3a3a] border border-[#404040] text-[#9ca3af] hover:text-[#d1d5db] text-sm font-medium rounded-sm transition-colors flex items-center gap-1"
       >
         <Download className="w-2.5 h-2.5" />
         Exporter

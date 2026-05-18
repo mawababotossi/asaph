@@ -38,7 +38,7 @@ export function BrowserList({
   return (
     <div className="flex flex-col h-full overflow-hidden">
       {/* Column Headers */}
-      <div className="h-6 bg-[#2a2a2a] border-b border-[#404040] flex items-center px-2 text-[9px] font-medium text-[#9ca3af] uppercase tracking-wider shrink-0">
+      <div className="h-6 bg-[#2a2a2a] border-b border-[#404040] flex items-center px-2 text-xs font-medium text-[#9ca3af] uppercase tracking-wider shrink-0">
         <button
           onClick={() => onSort('title')}
           className="flex items-center gap-1 hover:text-[#d1d5db] transition-colors flex-1 min-w-0"
@@ -82,7 +82,7 @@ export function BrowserList({
       <div className="flex-1 overflow-y-auto">
         {songs.length === 0 ? (
           <div className="flex items-center justify-center h-full">
-            <p className="text-[10px] text-[#6b7280]">Aucun chant</p>
+            <p className="text-sm text-[#6b7280]">Aucun chant</p>
           </div>
         ) : (
           songs.map((song) => {
@@ -98,7 +98,7 @@ export function BrowserList({
                 key={song.id}
                 onClick={() => onSelectSong(song)}
                 onDoubleClick={() => isReady && onLoadSong(song)}
-                className={`h-7 flex items-center px-2 text-[10px] border-b border-[#2d2d2d] cursor-pointer transition-colors ${
+                className={`h-7 flex items-center px-2 text-sm border-b border-[#2d2d2d] cursor-pointer transition-colors ${
                   isSelected
                     ? 'bg-[#3a3a3a] text-[#d1d5db]'
                     : 'text-[#9ca3af] hover:bg-[#2d2d2d]'
@@ -125,12 +125,12 @@ export function BrowserList({
                 </div>
 
                 {/* Duration */}
-                <div className="w-16 text-right font-mono text-[9px]">
+                <div className="w-16 text-right font-mono text-xs">
                   {formatDuration(song.duration)}
                 </div>
 
                 {/* Created */}
-                <div className="w-20 text-right font-mono text-[9px] text-[#6b7280]">
+                <div className="w-20 text-right font-mono text-xs text-[#6b7280]">
                   {new Date(song.created_at).toLocaleDateString('fr-FR', {
                     day: '2-digit',
                     month: '2-digit',
@@ -150,7 +150,7 @@ export function BrowserList({
                       </div>
                     </div>
                   ) : isError ? (
-                    <span className="text-[#ff6b35] text-[8px] uppercase font-medium">Error</span>
+                    <span className="text-[#ff6b35] text-xs uppercase font-medium">Error</span>
                   ) : isReady ? (
                     <span className="w-1.5 h-1.5 rounded-full bg-[#10b981]" />
                   ) : null}
