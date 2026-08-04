@@ -5,26 +5,44 @@ build-backend = "setuptools.build_meta"
 [tool.setuptools]
 packages = ["asaph"]
 
+# La version vit dans asaph/__init__.py : l'application et /api/health la
+# lisent là, et une seule source évite qu'elles divergent.
+[tool.setuptools.dynamic]
+version = {attr = "asaph.__version__"}
+
 [project]
 name = "asaph"
-version = "0.2.0"
+dynamic = ["version"]
 description = "Lecteur de stems intelligent pour le worship"
 requires-python = ">=3.10"
+# Le lecteur seul : bibliothèque, mixage, setlists, lecture. C'est ce qui est
+# embarqué dans l'exécutable distribué (~40 Mo). Aucune dépendance ici ne doit
+# tirer torch, librosa ou numpy — voir tests/unit/test_no_heavy_imports.py.
 dependencies = [
     "fastapi>=0.110",
     "uvicorn[standard]>=0.29",
     "aiosqlite>=0.20",
     "python-multipart>=0.0.9",
-    "demucs>=4.0",
-    "librosa>=0.10",
-    "soundfile>=0.12",
     "ffmpeg-python>=0.2",
     "pydantic>=2.0",
     "pydantic-settings>=2.0",
-    "audio-separator>=0.17",
 ]
 
 [project.optional-dependencies]
+# Le moteur de séparation et d'analyse, nécessaire au seul import d'un chant.
+# ~2,5 Go installés : c'est précisément ce qu'on refuse d'embarquer dans le
+# binaire. Installé à la demande, ici ou dans un environnement dédié
+# (asaph/core/engine.py).
+separation = [
+    "demucs>=4.0",
+    "librosa>=0.10",
+    "soundfile>=0.12",
+    "audio-separator>=0.17",
+]
+# Construction de l'exécutable double-clic (packaging/asaph.spec).
+packaging = [
+    "pyinstaller>=6.3",
+]
 dev = [
     "pytest>=8.0",
     "httpx>=0.27",
@@ -36,4 +54,16 @@ dev = [
     "pytest-timeout>=2.2",
     "pytest-xdist>=3.5",
     "coverage[toml]>=7.4",
+]
+
+[tool.coverage.run]
+omit = [
+    "asaph/__main__.py",
+    "asaph/audio_analyzer.py",
+    "asaph/core/background_tasks.py",
+    "asaph/routes/*",
+    "asaph/server.py",
+    "asaph/services/export_service.py",
+    "asaph/services/transcode.py",
+    "asaph/stem_separator.py",
 ]

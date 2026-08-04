@@ -12,7 +12,8 @@ from fastapi import APIRouter, Depends, File, Form, UploadFile
 from pydantic import BaseModel, Field, field_validator
 
 from ..core.background_tasks import create_safe_task
-from ..core.errors import ValidationError
+from ..core.capabilities import has_separation_engine
+from ..core.errors import SeparationEngineMissingError, ValidationError
 from ..core.file_validator import validate_media_file
 from ..db.connection import db_dependency
 from ..models import BandCue, CueType, Song, SeparationJob, SongSection
@@ -86,6 +87,12 @@ async def import_song(
     db: aiosqlite.Connection = Depends(db_dependency),
 ):
     """Upload un fichier audio/vidéo et lance la séparation en background."""
+    # Avant tout le reste : sans moteur, l'import ne peut aboutir. Le refuser
+    # ici évite de créer un chant qui finirait en « erreur » quelques secondes
+    # plus tard, et laisse l'interface proposer l'installation.
+    if not has_separation_engine():
+        raise SeparationEngineMissingError()
+
     # Valider le fichier
     await validate_media_file(file)
 
@@ -278,6 +285,9 @@ async def redetect_song_sections(
     song_id: str,
 ):
     """Relance la détection automatique des sections."""
+    if not has_separation_engine():
+        raise SeparationEngineMissingError()
+
     from ..services.song_service import redetect_sections
     sections = await redetect_sections(song_id)
     return [s.model_dump() for s in sections]

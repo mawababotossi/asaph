@@ -69,6 +69,24 @@ class Settings(BaseSettings):
         return self.base_dir / "web"
 
     @property
+    def web_dist_dir(self) -> Path:
+        """Front compilé par Vite. C'est lui qui est servi en production."""
+        return self.web_dir / "dist"
+
+    @property
+    def static_dir(self) -> Path | None:
+        """Répertoire réellement servi par le serveur, ou None s'il n'y en a pas.
+
+        Seul le build convient. On pourrait croire que servir `web/` à défaut
+        rendrait service : c'est le contraire. L'`index.html` des sources
+        référence `/src/main.tsx`, que seul Vite sait transformer — le
+        navigateur afficherait une page blanche et une erreur de module, alors
+        que le vrai problème est qu'on n'a pas compilé. Mieux vaut ne rien
+        servir et le dire.
+        """
+        return self.web_dist_dir if (self.web_dist_dir / "index.html").is_file() else None
+
+    @property
     def legacy_data_dir(self) -> Path:
         """Ancien emplacement des données, à l'intérieur du paquet.
 
@@ -86,6 +104,11 @@ class Settings(BaseSettings):
     # -- Serveur ---------------------------------------------------------------
     host: str = "0.0.0.0"
     port: int = 8000
+
+    # Ouverture automatique du navigateur au démarrage. Vrai par défaut : c'est
+    # le comportement attendu d'un double-clic. À mettre à faux (ASAPH_OPEN_
+    # BROWSER=0) pour un serveur lancé à distance ou en conteneur.
+    open_browser: bool = True
 
     def ensure_dirs(self) -> None:
         """Crée les répertoires de données si nécessaire.

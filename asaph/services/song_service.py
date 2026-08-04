@@ -19,11 +19,15 @@ from ..db.connection import get_db
 from ..models import JobStatus, SongSection, SongStatus
 from ..repositories.job_repo import JobRepository
 from ..repositories.song_repo import SongRepository
-from ..audio_analyzer import analyze, detect_sections
-from ..stem_separator import separate
 from .transcode import ORIGINAL_WAV, original_audio
 
 log = logging.getLogger(__name__)
+
+# `analyze`, `detect_sections` et `separate` ne sont pas importés ici : ils
+# tirent `librosa` et `torch`, qui n'existent qu'avec l'extra
+# `asaph[separation]`. Chaque fonction qui en a besoin les importe au moment
+# de l'utiliser — c'est-à-dire uniquement lors d'un import de chant, jamais au
+# démarrage du serveur ni pendant la lecture.
 
 
 async def process_song(
@@ -35,6 +39,12 @@ async def process_song(
     """
     settings = get_settings()
     try:
+        # Import ici et pas au niveau du module : voir la note en tête de
+        # fichier. Il est dans le `try` pour qu'un moteur absent marque le
+        # chant en erreur au lieu de faire mourir la tâche de fond en silence.
+        from ..audio_analyzer import analyze, detect_sections
+        from ..stem_separator import separate
+
         output_dir = settings.stems_dir / song_id
 
         async with get_db() as db:
@@ -117,6 +127,7 @@ async def process_preview(
     status_file = output_dir / "status.json"
 
     try:
+        from ..stem_separator import separate
 
         def _set_status(
             status: str, progress: float = 0.0, error: str | None = None
@@ -181,6 +192,8 @@ async def redetect_sections(song_id: str) -> list[SongSection]:
     stems = song.stems or list(settings.stem_names)
     if not stem_dir.is_dir():
         raise SeparationError(f"Stems introuvables pour le chant {song_id}")
+
+    from ..audio_analyzer import detect_sections
 
     loop = asyncio.get_event_loop()
 

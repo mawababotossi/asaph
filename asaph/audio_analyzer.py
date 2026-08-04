@@ -1,44 +1,58 @@
-"""Analyse audio : detection BPM, tonalite et duree."""
+"""Analyse audio : detection BPM, tonalite, sections.
+
+`librosa` et `numpy` ne sont installés qu'avec l'extra `asaph[separation]` et
+pèsent, dépendances comprises, plus que tout le reste du lecteur. Ils sont donc
+importés dans le corps des fonctions et jamais au chargement du module : un
+poste sans moteur de séparation doit pouvoir importer ce module (pour décrire
+ses capacités, ou pour que les tests y substituent un double) sans les avoir.
+
+Toute nouvelle fonction de ce module suit la même règle.
+"""
 
 from __future__ import annotations
 
 import logging
 from pathlib import Path
 
-import librosa
-import numpy as np
-
 log = logging.getLogger(__name__)
 
 # Templates de profils chroma pour la detection de tonalite
-# Profil majeur et mineur de Krumhansl-Kessler
-_MAJOR_PROFILE = np.array([6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88])
-_MINOR_PROFILE = np.array([6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17])
+# Profil majeur et mineur de Krumhansl-Kessler.
+# Stockés en tuples plutôt qu'en tableaux numpy : une constante de module ne
+# doit pas forcer l'import de numpy.
+_MAJOR_PROFILE = (6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88)
+_MINOR_PROFILE = (6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17)
 
 _NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
 
 
-def _detect_key(y: np.ndarray, sr: int) -> str:
+def _detect_key(y, sr: int) -> str:
     """Detecte la tonalite d'un signal audio via correlation avec les profils chroma."""
+    import librosa
+    import numpy as np
+
     chroma = librosa.feature.chroma_cqt(y=y, sr=sr)
     chroma_mean = chroma.mean(axis=1)
 
     # Normaliser
     chroma_mean = chroma_mean / (chroma_mean.max() + 1e-8)
 
+    major = np.array(_MAJOR_PROFILE)
+    minor = np.array(_MINOR_PROFILE)
+
     best_corr = -1.0
     best_key = "C"
 
     for shift in range(12):
         # Profil majeur
-        rolled_major = np.roll(_MAJOR_PROFILE, shift)
+        rolled_major = np.roll(major, shift)
         corr_major = np.corrcoef(chroma_mean, rolled_major)[0, 1]
         if corr_major > best_corr:
             best_corr = corr_major
             best_key = f"{_NOTE_NAMES[shift]}"
 
         # Profil mineur
-        rolled_minor = np.roll(_MINOR_PROFILE, shift)
+        rolled_minor = np.roll(minor, shift)
         corr_minor = np.corrcoef(chroma_mean, rolled_minor)[0, 1]
         if corr_minor > best_corr:
             best_corr = corr_minor
@@ -47,8 +61,11 @@ def _detect_key(y: np.ndarray, sr: int) -> str:
     return best_key
 
 
-def _compute_section_similarity(y1: np.ndarray, y2: np.ndarray, sr: int) -> float:
+def _compute_section_similarity(y1, y2, sr: int) -> float:
     """Calcule la similarite entre deux segments audio (0 = different, 1 = identique)."""
+    import librosa
+    import numpy as np
+
     if len(y1) == 0 or len(y2) == 0:
         return 0.0
 
@@ -68,8 +85,11 @@ def _compute_section_similarity(y1: np.ndarray, y2: np.ndarray, sr: int) -> floa
     return (chroma_sim * 0.7 + mfcc_sim * 0.3)
 
 
-def _label_sections_intelligently(bounds: list[float], y: np.ndarray, sr: int, duration: float) -> list[str]:
+def _label_sections_intelligently(bounds: list[float], y, sr: int, duration: float) -> list[str]:
     """Assigne des labels intelligents (Intro, Verse, Chorus, Bridge, Outro) aux sections."""
+    import librosa
+    import numpy as np
+
     n = len(bounds) - 1  # nombre de sections
 
     if n == 0:
@@ -169,6 +189,14 @@ def _label_sections_intelligently(bounds: list[float], y: np.ndarray, sr: int, d
 
 def detect_sections(wav_path: Path) -> list[dict]:
     """Detecte les sections d'un morceau via segmentation agglomerative avec labels intelligents."""
+    from .core import engine
+
+    if engine.should_delegate():
+        return engine.call("detect_sections", {"wav_path": str(wav_path)})
+
+    import librosa
+    import numpy as np
+
     log.info("Detection des sections de %s...", wav_path)
 
     try:
@@ -237,14 +265,14 @@ def detect_sections(wav_path: Path) -> list[dict]:
 
         log.info("Sections detectees : %d", len(sections))
         return sections
-    
+
     except Exception as e:
         log.error("Erreur critique lors de la detection des sections: %s", e)
         # Fallback minimal
         duration = 0.0
         try:
             duration = librosa.get_duration(path=str(wav_path))
-        except:
+        except Exception:
             pass
         return [{
             "id": "section_0",
@@ -256,6 +284,13 @@ def detect_sections(wav_path: Path) -> list[dict]:
 
 def analyze(wav_path: Path) -> dict:
     """Analyse un fichier WAV et retourne les metadonnees audio."""
+    from .core import engine
+
+    if engine.should_delegate():
+        return engine.call("analyze", {"wav_path": str(wav_path)})
+
+    import librosa
+
     log.info("Analyse audio de %s...", wav_path)
 
     try:
@@ -281,25 +316,10 @@ def analyze(wav_path: Path) -> dict:
         duration = 0.0
         try:
             duration = librosa.get_duration(path=str(wav_path))
-        except:
+        except Exception:
             pass
         return {
             "bpm": 0.0,
             "key": "-",
             "duration": round(duration, 2),
         }
-
-def extract_peaks(wav_path: Path, samples: int = 1000) -> list[float]:
-    """Extrait un tableau de peaks (max amplitude) pour affichage statique (WaveSurfer/Canvas)."""
-    log.info("Extraction des peaks (%d samples) pour %s", samples, wav_path.name)
-    try:
-        y, sr = librosa.load(str(wav_path), sr=22050, mono=True)
-        if len(y) == 0:
-            return [0.0] * samples
-        frames = np.array_split(y, samples)
-        peaks = [float(np.max(np.abs(f))) if len(f) > 0 else 0.0 for f in frames]
-        # Normalisation optionnelle, mais librosa sort deja entre -1 et 1
-        return peaks
-    except Exception as e:
-        log.error("Erreur lors de l'extraction des peaks : %s", e)
-        return [0.0] * samples

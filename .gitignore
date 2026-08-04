@@ -58,6 +58,11 @@ models/
 *.sqlite
 *.sqlite3
 
+# Packaging — artefacts de construction de l'exécutable.
+# `dist/` et `build/` sont déjà ignorés plus haut ; ici, la roue optionnelle
+# embarquée pour l'installation du moteur de séparation.
+packaging/wheels/
+
 # Données utilisateur — ancien emplacement, à l'intérieur du paquet.
 # Elles vivent désormais dans data_dir (hors du dépôt, cf. asaph/config.py).
 # Ce chemin ne doit plus jamais réapparaître dans le suivi git : c'était la

@@ -6,7 +6,8 @@ import aiosqlite
 from fastapi import APIRouter, Depends, File, UploadFile
 from fastapi.responses import StreamingResponse
 
-from ..core.errors import InvalidFileError
+from ..core.capabilities import has_separation_engine
+from ..core.errors import InvalidFileError, SeparationEngineMissingError
 from ..core.file_validator import validate_zip_file
 from ..core.reconcile import find_orphans, recover_orphan
 from ..db.connection import db_dependency
@@ -67,5 +68,10 @@ async def recover_orphan_song(
     db: aiosqlite.Connection = Depends(db_dependency),
 ):
     """Réintègre un dossier de stems orphelin (analyse audio incluse, lent)."""
+    # La récupération relance l'analyse (BPM, tonalité, sections) : elle a donc
+    # besoin du moteur, alors que la simple détection d'orphelins, non.
+    if not has_separation_engine():
+        raise SeparationEngineMissingError()
+
     song = await recover_orphan(song_id, db)
     return song

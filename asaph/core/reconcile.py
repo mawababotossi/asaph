@@ -20,7 +20,6 @@ from pathlib import Path
 
 import aiosqlite
 
-from ..audio_analyzer import analyze, detect_sections
 from ..config import Settings, get_settings
 from ..models import Song, SongSection, SongStatus
 from ..repositories.song_repo import SongRepository
@@ -83,6 +82,11 @@ async def recover_orphan(
     Raises:
         OrphanNotFoundError: dossier absent, sans stem, ou déjà en base.
     """
+    # `librosa` n'est présent qu'avec l'extra `asaph[separation]`. La détection
+    # d'orphelins (`find_orphans`, appelée à chaque démarrage) doit rester
+    # possible sans lui ; seule la récupération, explicite, en a besoin.
+    from ..audio_analyzer import analyze, detect_sections
+
     settings = settings or get_settings()
     stem_dir = settings.stems_dir / song_id
 

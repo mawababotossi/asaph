@@ -15,7 +15,12 @@ from fastapi.responses import FileResponse
 
 from ..config import get_settings
 from ..core.background_tasks import create_safe_task
-from ..core.errors import PreviewNotFoundError, StemNotFoundError
+from ..core.capabilities import has_separation_engine
+from ..core.errors import (
+    PreviewNotFoundError,
+    SeparationEngineMissingError,
+    StemNotFoundError,
+)
 from ..core.file_validator import validate_media_file
 from ..services.song_service import process_preview
 from ..services.transcode import ensure_ogg
@@ -39,6 +44,10 @@ async def create_preview(
     overlap: float = Form(0.25),
 ):
     """Crée une pré-écoute de 30s avec les paramètres spécifiés."""
+    # Une pré-écoute est une séparation sur 30 s : même prérequis que l'import.
+    if not has_separation_engine():
+        raise SeparationEngineMissingError()
+
     # Valider le fichier
     await validate_media_file(file)
 

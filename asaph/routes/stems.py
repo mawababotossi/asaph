@@ -13,7 +13,7 @@ from fastapi.responses import FileResponse
 from ..config import get_settings
 from ..core.errors import StemNotFoundError, TranscodeError
 from ..db.connection import db_dependency
-from ..audio_analyzer import extract_peaks
+from ..services.peaks import extract_peaks
 from ..services.transcode import ensure_ogg
 
 log = logging.getLogger(__name__)

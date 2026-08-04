@@ -81,6 +81,12 @@ fi
 # l'app. On se base sur $HOME, qui reste correct dans ces environnements.
 export ASAPH_DATA_DIR="${ASAPH_DATA_DIR:-$HOME/.local/share/asaph}"
 
+# `python -m asaph` ouvre le navigateur tout seul depuis le Lot 1, ce qui est le
+# comportement voulu pour l'exécutable. Ici, c'est Vite (port 5173) qui sert
+# l'interface : ouvrir le port du backend enverrait sur le front compilé, qui
+# n'est pas celui qu'on est en train de modifier.
+export ASAPH_OPEN_BROWSER=0
+
 echo -e "${BLUE}🐍 Python: $PYTHON ($("$PYTHON" --version 2>&1))${NC}"
 echo -e "${BLUE}💾 Données: $ASAPH_DATA_DIR${NC}\n"
 

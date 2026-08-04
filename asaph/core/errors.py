@@ -71,6 +71,28 @@ class TranscodeError(ProcessingError):
     """Erreur lors du transcodage audio."""
 
 
+# --- Composant absent ---------------------------------------------------------
+
+class UnavailableError(AsaphError):
+    """Fonction indisponible faute d'un composant optionnel (→ HTTP 503).
+
+    Distincte d'une erreur de traitement : rien n'a échoué, il manque quelque
+    chose à installer. Le client doit pouvoir proposer l'installation plutôt
+    que d'afficher « erreur interne ».
+    """
+
+
+class SeparationEngineMissingError(UnavailableError):
+    """Le moteur de séparation n'est installé ni ici ni à côté."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "Le moteur de séparation n'est pas installé. Il est nécessaire pour "
+            "importer un nouveau chant ; la lecture des chants existants "
+            "fonctionne sans lui."
+        )
+
+
 # --- Erreurs de validation ----------------------------------------------------
 
 class ValidationError(AsaphError):

@@ -1,0 +1,117 @@
+name: Exécutable
+
+# La construction du binaire est lente (quelques minutes) : elle ne tourne pas
+# sur chaque proposition de modification, mais sur les branches qui livrent et
+# sur les étiquettes de version. Le test de fumée qui suit est la seule chose
+# qui prouve que l'artefact démarre réellement — l'analyse statique de
+# PyInstaller ne voit pas les imports dynamiques (migrations, boucles uvicorn).
+
+on:
+  push:
+    branches: [ main, market-ready ]
+    tags: [ 'v*' ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Construire et éprouver l'exécutable (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Node
+      uses: actions/setup-node@v4
+      with:
+        node-version: '22'
+        cache: npm
+        cache-dependency-path: asaph/web/package-lock.json
+
+    - name: Construire le front
+      working-directory: asaph/web
+      run: |
+        npm ci
+        npm run build
+
+    - name: Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+
+    - name: Dépendances
+      run: |
+        python -m pip install --upgrade pip
+        pip install -e ".[packaging]"
+
+    - name: Construire l'exécutable
+      run: pyinstaller packaging/asaph.spec --noconfirm
+
+    # Le lecteur ne doit contenir aucune trace de la pile de séparation :
+    # c'est la différence entre 64 Mo et 2,5 Go.
+    - name: Vérifier l'absence de la pile ML
+      shell: bash
+      run: |
+        for module in torch librosa demucs numpy scipy; do
+          if find dist/asaph -maxdepth 3 -iname "${module}" -o -maxdepth 3 -iname "${module}.*" | grep -q .; then
+            echo "::error::${module} a été embarqué dans l'exécutable"
+            exit 1
+          fi
+        done
+        du -sh dist/asaph
+
+    - name: Test de fumée (Linux)
+      if: runner.os == 'Linux'
+      shell: bash
+      env:
+        ASAPH_OPEN_BROWSER: '0'
+        ASAPH_PORT: '8765'
+      run: |
+        export ASAPH_DATA_DIR="$RUNNER_TEMP/asaph-data"
+        ./dist/asaph/asaph > "$RUNNER_TEMP/asaph.log" 2>&1 &
+        for _ in $(seq 1 60); do
+          curl -sf http://127.0.0.1:8765/api/health > /dev/null && break
+          sleep 0.5
+        done
+        echo "--- santé ---";  curl -sf http://127.0.0.1:8765/api/health
+        echo "--- chants ---"; curl -sf http://127.0.0.1:8765/api/songs
+        echo "--- moteur ---"; curl -sf http://127.0.0.1:8765/api/engine
+        # Le front compilé doit être servi, et une route cliente inconnue doit
+        # renvoyer l'application plutôt qu'un 404.
+        test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8765/)" = 200
+        test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8765/chant/abc)" = 200
+        test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8765/api/inconnu)" = 404
+        pkill -f dist/asaph/asaph || true
+        cat "$RUNNER_TEMP/asaph.log"
+
+    - name: Test de fumée (Windows)
+      if: runner.os == 'Windows'
+      shell: pwsh
+      env:
+        ASAPH_OPEN_BROWSER: '0'
+        ASAPH_PORT: '8765'
+      run: |
+        $env:ASAPH_DATA_DIR = "$env:RUNNER_TEMP\asaph-data"
+        $proc = Start-Process -FilePath .\dist\asaph\asaph.exe -PassThru -NoNewWindow
+        $pret = $false
+        foreach ($_ in 1..60) {
+          try {
+            Invoke-RestMethod http://127.0.0.1:8765/api/health | Out-Null
+            $pret = $true; break
+          } catch { Start-Sleep -Milliseconds 500 }
+        }
+        if (-not $pret) { $proc | Stop-Process -Force; throw "Le serveur n'a jamais répondu" }
+        Invoke-RestMethod http://127.0.0.1:8765/api/songs  | Out-Null
+        Invoke-RestMethod http://127.0.0.1:8765/api/engine | Out-Null
+        (Invoke-WebRequest http://127.0.0.1:8765/).StatusCode -eq 200 -or $(throw "index non servi")
+        $proc | Stop-Process -Force
+
+    - name: Publier l'artefact
+      uses: actions/upload-artifact@v4
+      with:
+        name: asaph-${{ runner.os }}
+        path: dist/asaph
+        retention-days: 14

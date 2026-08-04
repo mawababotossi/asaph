@@ -9,6 +9,7 @@ Asaph est une application d'accompagnement musical conçue pour les petites égl
 - [**Stratégie Produit**](docs/STRATEGIE.md) : Vision, UX et positionnement.
 - [**Plan Technique**](docs/PLAN.md) : Architecture, stack technique et phases de développement.
 - [**Méthodologie**](docs/METHODOLOGIE.md) : Processus de travail, tests et qualité.
+- [**Plan de refonte v1.0**](docs/REFONTE.md) : Diagnostic, architecture cible et lots d'implémentation.
 
 ## Recherche et Études
 
@@ -27,7 +28,24 @@ Asaph est une application d'accompagnement musical conçue pour les petites égl
 
 ---
 
-## 🚀 Démarrage rapide
+## 🎁 Installer Asaph (utilisateurs)
+
+Téléchargez l'archive de votre système, décompressez-la, double-cliquez sur
+`asaph`. Le navigateur s'ouvre tout seul sur la bibliothèque. Aucun terminal,
+aucun Python à installer.
+
+Un seul prérequis : **ffmpeg** doit être présent sur le poste.
+
+Le lecteur (~64 Mo) contient tout ce qu'il faut pour **lire** vos chants déjà
+séparés : bibliothèque, mixage, setlists, formes d'onde. Le **moteur de
+séparation** (~2,5 Go), lui, n'est nécessaire que pour *importer* un nouveau
+chant : Asaph propose de l'installer le jour où vous en avez besoin.
+
+Détails et limites connues (macOS, SmartScreen) : [`packaging/README.md`](packaging/README.md).
+
+---
+
+## 🚀 Démarrage rapide (développement)
 
 ### Scripts de lancement (depuis la racine du projet)
 
@@ -71,6 +89,28 @@ NODE_ENV=development npm run dev
 ```
 
 L'application est accessible sur `http://localhost:5173`.
+
+</details>
+
+### Installer les dépendances
+
+```bash
+pip install -e ".[dev]"              # lecteur + outillage de test
+pip install -e ".[dev,separation]"   # + moteur IA (~2,5 Go) pour importer des chants
+```
+
+Depuis la v0.3, la pile d'apprentissage automatique (`torch`, `demucs`,
+`librosa`) est un **extra optionnel** : c'est ce qui permet de distribuer un
+exécutable de 64 Mo au lieu de 2,5 Go. Sans elle, les tests de bout en bout qui
+importent un chant se sautent proprement.
+
+### Construire l'exécutable
+
+```bash
+cd asaph/web && npm ci && npm run build && cd ../..
+pip install -e ".[packaging]"
+pyinstaller packaging/asaph.spec --noconfirm
+```
 
 ---
 

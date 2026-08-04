@@ -1,4 +1,12 @@
-"""Pipeline de séparation de stems : audio/video -> 6 stems WAV."""
+"""Pipeline de séparation de stems : audio/video -> 6 stems WAV.
+
+Ce module est le moteur de séparation. Ses dépendances (`torch`,
+`audio_separator`, `demucs`) pèsent plusieurs gigaoctets et ne sont installées
+que par l'extra `asaph[separation]` ; elles sont donc importées **au moment de
+l'appel**, jamais à l'import du module. Importer `asaph.stem_separator` doit
+rester gratuit : le serveur le fait pour exposer les capacités disponibles, et
+les tests le font pour substituer `separate`.
+"""
 
 from __future__ import annotations
 
@@ -11,13 +19,21 @@ import tempfile
 from pathlib import Path
 from typing import Callable
 
-import torch
-
 from . import config
 
 log = logging.getLogger(__name__)
 
 ProgressCallback = Callable[[float], None]
+
+
+def _pick_device() -> str:
+    """Retourne "cuda" si un GPU utilisable est présent, "cpu" sinon.
+
+    Seul point du module qui a besoin de `torch`, d'où l'import local.
+    """
+    import torch
+
+    return "cuda" if torch.cuda.is_available() else "cpu"
 
 
 def _extract_audio(input_path: Path, output_wav: Path, start_time: float | None = None, duration: float | None = None) -> None:
@@ -68,7 +84,30 @@ def separate(
 
     Returns:
         Liste des noms de stems generes (ex: ["vocals", "drums", ...])
+
+    Raises:
+        SeparationEngineMissingError: aucun moteur, ni ici ni à côté.
     """
+    from .core import engine
+
+    # Le lecteur distribué n'embarque pas `torch` : quand le moteur vit dans
+    # son propre environnement, tout ce bloc s'exécute là-bas. La fonction
+    # rappelée dans l'enfant repasse ici, cette fois sans déléguer.
+    if engine.should_delegate():
+        return engine.call(
+            "separate",
+            {
+                "input_path": str(input_path),
+                "output_dir": str(output_dir),
+                "model_name": model_name,
+                "shifts": shifts,
+                "overlap": overlap,
+                "start_time": start_time,
+                "duration": duration,
+            },
+            on_progress=on_progress,
+        )
+
     model_name = model_name or config.STEM_MODEL
     output_dir.mkdir(parents=True, exist_ok=True)
 
@@ -92,7 +131,7 @@ def separate(
         # -- Etape 2 : separation via demucs ou bs_roformer ------------------
         log.info("Separation avec le modele '%s'...", model_name)
 
-        device = "cuda" if torch.cuda.is_available() else "cpu"
+        device = _pick_device()
         log.info("Device initial : %s", device)
         
         env = os.environ.copy()

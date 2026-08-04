@@ -71,8 +71,10 @@ def fake_analysis(monkeypatch):
 
     # `original_audio` appelle mixdown_stems dans son propre module.
     monkeypatch.setattr("asaph.services.transcode.mixdown_stems", fake_mixdown)
-    monkeypatch.setattr("asaph.core.reconcile.analyze", fake_analyze)
-    monkeypatch.setattr("asaph.core.reconcile.detect_sections", fake_detect_sections)
+    # `recover_orphan` importe l'analyse au moment de l'appel (elle tire
+    # librosa) : c'est donc le module de définition qu'il faut doubler.
+    monkeypatch.setattr("asaph.audio_analyzer.analyze", fake_analyze)
+    monkeypatch.setattr("asaph.audio_analyzer.detect_sections", fake_detect_sections)
     return calls
 
 
