@@ -117,18 +117,14 @@ export const createSettingsSlice: StateCreator<SettingsSlice> = (set, get) => ({
     } catch (e) {
       console.error('Failed to save setting', key, e)
     }
-    // Hot-swap: if pad_source changed while pad is active, re-init audio
+    // Changer la source du pad en cours de route reconstruit son graphe.
+    // Le `setTimeout` de 100 ms d'autrefois n'était qu'un contournement de
+    // l'ancien `disposePadAudio`, qui ne rendait pas la main proprement.
     if (key === 'pad_source') {
       const state = get() as any
       if (state.padEnabled) {
-        state.disposePadAudio()
-        // Small delay to let dispose finish, then re-enable
-        setTimeout(() => {
-          const s = get() as any
-          // Re-set padEnabled to false so togglePad re-enables properly
-          set({ padEnabled: false } as any)
-          s.togglePad()
-        }, 100)
+        await state.stopPad()
+        await state.startPad(0)
       }
     }
   },

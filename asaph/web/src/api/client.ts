@@ -1,4 +1,4 @@
-import type { Song, ImportJob, FadeUpdate, MixerState, SongSection, BandCue, PadFile, PadPack } from '../types';
+import type { Song, ImportJob, FadeUpdate, MixerState, SongSection, BandCue, PadFile, PadPack, EngineStatus, EngineInstallEvent } from '../types';
 
 /**
  * Couche API centralisée communiquant avec le backend FastAPI Asaph.
@@ -237,6 +237,69 @@ class ApiClient {
 
   async getPadPackFiles(packId: string): Promise<PadFile[]> {
     return this.fetch<PadFile[]>(`/settings/pad-packs/${packId}/files`);
+  }
+
+  // --- Moteur de séparation (composant optionnel) ---
+
+  async getEngineStatus(): Promise<EngineStatus> {
+    return this.fetch<EngineStatus>('/engine');
+  }
+
+  /**
+   * Installe le moteur en suivant sa progression.
+   *
+   * `EventSource` ne sait faire que des GET, alors que l'installation est une
+   * action : on lit donc le flux SSE à la main sur la réponse d'un POST. Le
+   * découpage se fait sur la ligne vide qui sépare deux événements — un bloc
+   * peut arriver en plusieurs morceaux, d'où le tampon.
+   *
+   * L'installation dure de longues minutes ; `signal` permet à l'appelant
+   * d'abandonner l'écoute (fermeture de la fenêtre), sachant que cela
+   * n'interrompt pas l'installation côté serveur.
+   */
+  async installEngine(
+    onEvent: (event: EngineInstallEvent) => void,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    const response = await fetch(`${this.baseUrl}/engine/install`, {
+      method: 'POST',
+      signal,
+    });
+
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}));
+      throw new Error(data.detail || "L'installation n'a pas pu démarrer");
+    }
+    if (!response.body) {
+      throw new Error('Le serveur ne diffuse pas la progression');
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+
+      buffer += decoder.decode(value, { stream: true });
+
+      let separator = buffer.indexOf('\n\n');
+      while (separator !== -1) {
+        const block = buffer.slice(0, separator);
+        buffer = buffer.slice(separator + 2);
+        separator = buffer.indexOf('\n\n');
+
+        for (const line of block.split('\n')) {
+          if (!line.startsWith('data:')) continue;
+          try {
+            onEvent(JSON.parse(line.slice(5).trim()));
+          } catch {
+            // Une ligne tronquée ne doit pas interrompre l'installation.
+          }
+        }
+      }
+    }
   }
 }
 

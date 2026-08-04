@@ -130,3 +130,30 @@ export type LoopMode = 'section' | 'custom' | 'off';
 export type WorshipMode = 'normal' | 'prayer';
 export type DynamicPreset = 'full' | 'soft' | null;
 export type SectionNavMode = 'immediate' | 'finish_first';
+
+// --- Moteur de séparation (composant optionnel) ---
+
+/**
+ * État du moteur de séparation, tel que rapporté par GET /api/engine.
+ *
+ * Asaph se lance sans lui : la bibliothèque, le mixage et la lecture n'en ont
+ * pas besoin. Seul l'import d'un nouveau chant l'exige.
+ */
+export interface EngineStatus {
+  separation: boolean;
+  separation_location: 'inprocess' | 'venv' | null;
+  missing_modules: string[];
+  engine_dir: string;
+  ffmpeg: boolean;
+  installing: boolean;
+  /** Faux si aucun interpréteur Python n'a été trouvé pour créer l'environnement. */
+  can_install: boolean;
+}
+
+/** Événement du flux SSE de POST /api/engine/install. */
+export interface EngineInstallEvent {
+  stage?: 'venv' | 'download' | 'done';
+  message?: string;
+  done?: boolean;
+  error?: string;
+}

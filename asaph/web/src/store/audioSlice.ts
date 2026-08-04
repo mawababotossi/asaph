@@ -1,17 +1,40 @@
-import type { StateCreator } from 'zustand'
-import * as Tone from 'tone'
-import type { StemName, StemState, SongSection, BandCue, TabView, Song } from '../types'
-import { api } from '../api/client'
-import { getChordNotes, normalizeKey } from './padSlice'
+/**
+ * Couche mince entre l'interface et le moteur audio.
+ *
+ * Ce fichier n'importe plus Tone.js. Il détient l'état **sérialisable** de la
+ * lecture — mixage, position, chant courant — et délègue tout ce qui produit du
+ * son à `AudioEngine`. Le découpage du chant (sections, cues) vit dans
+ * `songDataSlice`.
+ *
+ * Aucune variable de module mutable : ce qui doit durer entre deux appels vit
+ * dans la fermeture de la fabrique, donc une instance par store, donc un test
+ * ne peut plus polluer le suivant.
+ */
 
-// To handle dependency injection of other slices in actions (especially PadSlice for auto-transitions)
-// and LibrarySlice (for fetching songs), we type the full store.
+import type { StateCreator } from 'zustand'
+
+import { AudioEngine } from '../audio/AudioEngine'
+import { LoadAbortedError } from '../audio/SongLoader'
+import { api } from '../api/client'
+import type { Song, StemName, StemState, TabView } from '../types'
 import type { RootStore } from './playerStore'
+
+/** Fondu appliqué au chant sortant quand on en charge un autre pendant la lecture. */
+const SONG_SWITCH_FADE_SECONDS = 1
+
+/** Délai avant l'écriture du mixage en base, pour ne pas tirer à chaque pixel du fader. */
+const MIXER_SAVE_DEBOUNCE_MS = 500
+
+/** Avance du compte à rebours annonçant la section suivante, en secondes. */
+const SECTION_COUNTDOWN_SECONDS = 4
 
 export interface AudioSlice {
   // Navigation / UI View
   activeTab: TabView
   setActiveTab: (tab: TabView) => void
+
+  /** Moteur audio de ce store. Ni les composants ni la persistance n'y touchent. */
+  audioEngine: AudioEngine
 
   // State
   isPlaying: boolean
@@ -21,8 +44,9 @@ export interface AudioSlice {
   currentTime: number
   duration: number
   masterVolume: number // 0 to 100
-  stems: Record<StemName, StemState & { player: Tone.Player | null; panVolNode: Tone.PanVol | null }>
-  cuesEnabled: boolean
+  stems: Record<StemName, StemState>
+  /** Stems effectivement câblés pour le chant courant — ce que l'affichage doit montrer. */
+  loadedStems: StemName[]
 
   // Song metadata
   currentSongId: string | null
@@ -30,18 +54,10 @@ export interface AudioSlice {
   currentSongArtist: string
   currentSongBpm: number | null
   currentSongKey: string | null
-  currentSongSections: SongSection[]
-  currentSongCues: BandCue[]
-  activeCueId: string | null
-  upcomingSectionId: string | null  // Section avec countdown actif
-  activeSectionId: string | null
-  selectedSectionId: string | null
-  queuedSectionId: string | null
   isLooping: boolean
   autoplay: boolean
 
   // Fade
-  masterFadeNode: Tone.Volume | null
   fadeInDuration: number
   fadeOutDuration: number
 
@@ -59,7 +75,6 @@ export interface AudioSlice {
   seek: (time: number) => void
   seekToSection: (sectionId: string) => void
   queueSection: (sectionId: string) => void
-  setSelectedSection: (id: string | null) => void
   toggleLoop: () => void
   loadSong: (song: Song) => Promise<void>
   toggleAutoplay: () => void
@@ -70,749 +85,398 @@ export interface AudioSlice {
   setPersistMixer: (val: boolean) => void
   _triggerMixerSave: () => void
   _updateTime: () => void
-
-  // Section actions
-  addSection: (sectionParams: Partial<SongSection>) => Promise<void>
-  updateSection: (sectionId: string, updates: Partial<SongSection>) => Promise<void>
-  deleteSection: (sectionId: string) => Promise<void>
-  redetectSections: () => Promise<void>
-  setSections: (sections: SongSection[]) => void
-
-  // Cue actions
-  addCue: (cueParams: Partial<BandCue>) => Promise<void>
-  updateCue: (cueId: string, updates: Partial<BandCue>) => Promise<void>
-  deleteCue: (cueId: string) => Promise<void>
-  toggleCues: () => void
 }
 
-const defaultStems = (): Record<StemName, StemState & { player: Tone.Player | null; panVolNode: Tone.PanVol | null }> => ({
-  vocals: { player: null, panVolNode: null, volume: 100, muted: true, solo: false, pan: 0 },
-  drums: { player: null, panVolNode: null, volume: 100, muted: false, solo: false, pan: 0 },
-  bass: { player: null, panVolNode: null, volume: 100, muted: false, solo: false, pan: 0 },
-  guitar: { player: null, panVolNode: null, volume: 100, muted: false, solo: false, pan: 0 },
-  piano: { player: null, panVolNode: null, volume: 100, muted: false, solo: false, pan: 0 },
-  other: { player: null, panVolNode: null, volume: 100, muted: false, solo: false, pan: 0 },
+/** Vocals muté par défaut : le worship leader chante lui-même. */
+const defaultStems = (): Record<StemName, StemState> => ({
+  vocals: { volume: 100, muted: true, solo: false, pan: 0 },
+  drums: { volume: 100, muted: false, solo: false, pan: 0 },
+  bass: { volume: 100, muted: false, solo: false, pan: 0 },
+  guitar: { volume: 100, muted: false, solo: false, pan: 0 },
+  piano: { volume: 100, muted: false, solo: false, pan: 0 },
+  other: { volume: 100, muted: false, solo: false, pan: 0 },
 })
 
-let animationFrameId: number | null = null
-let currentLoadId = 0
-let pendingPhase2Players: Tone.Players | null = null
-let pauseTimeoutId: ReturnType<typeof setTimeout> | null = null
-let mixerSaveTimeout: ReturnType<typeof setTimeout> | null = null
+const serialisableMix = (stems: Record<StemName, StemState>): Record<string, StemState> =>
+  Object.fromEntries(
+    Object.entries(stems).map(([name, s]) => [
+      name,
+      { volume: s.volume, muted: s.muted, solo: s.solo, pan: s.pan },
+    ]),
+  )
 
-export const createAudioSlice: StateCreator<RootStore, [], [], AudioSlice> = (set, get) => ({
-  activeTab: 'player',
-  setActiveTab: (tab) => set({ activeTab: tab }),
+export const createAudioSlice: StateCreator<RootStore, [], [], AudioSlice> = (set, get) => {
+  const engine = new AudioEngine()
 
-  isPlaying: false,
-  isReady: false,
-  isLoading: false,
-  loadingProgress: 0,
-  currentTime: 0,
-  duration: 0,
-  masterVolume: 80,
-  stems: defaultStems(),
-  cuesEnabled: true,
+  /** Minuteries propres à ce store, hors de l'état : rien à rendre à React. */
+  const differe: { mixerSave: ReturnType<typeof setTimeout> | null } = { mixerSave: null }
 
-  currentSongId: null,
-  currentSongTitle: '',
-  currentSongArtist: '',
-  currentSongBpm: null,
-  currentSongKey: null,
-  currentSongSections: [],
-  currentSongCues: [],
-  activeCueId: null,
-  upcomingSectionId: null,
-  activeSectionId: null,
-  selectedSectionId: null,
-  queuedSectionId: null,
-  isLooping: false,
-  autoplay: true,
+  engine.on('loadprogress', (ratio) => set({ loadingProgress: ratio }))
+  engine.on('time', () => get()._updateTime())
 
-  masterFadeNode: null,
-  fadeInDuration: 0,
-  fadeOutDuration: 0,
-  persistMixer: false,
-
-  _triggerMixerSave: () => {
-    const state = get()
-    if (state.persistMixer || !state.currentSongId) return
-    if (mixerSaveTimeout) clearTimeout(mixerSaveTimeout)
-    
-    const savedState = Object.fromEntries(
-      Object.entries(state.stems).map(([name, s]) => [name, { volume: s.volume, muted: s.muted, pan: s.pan }])
-    )
-    const songId = state.currentSongId
-    
-    mixerSaveTimeout = setTimeout(() => {
-      api.updateMixerState(songId, { stems: savedState as any, masterVolume: state.masterVolume })
-         .catch(e => console.error('Failed to save mixer state', e))
-    }, 500)
-  },
-
-  _updateTime: () => {
-    const seconds = Tone.Transport.seconds
-    const state = get()
-
-    // Loop count detection: if we jumped backwards, a loop just completed
-    if (state.isLooping && seconds < state.currentTime - 0.1) {
-      set({ loopCount: state.loopCount + 1 })
-    }
-
-    if (seconds >= state.duration) {
-        Tone.Transport.stop()
-        Tone.Transport.seconds = 0
-        set({ isPlaying: false, currentTime: 0, activeSectionId: null, upcomingSectionId: null, activeCueId: null })
-        if (animationFrameId) cancelAnimationFrame(animationFrameId)
-        
-        // Pad Auto-Transition In
-        if (state.padAutoTransition && !state.padEnabled) {
-          Tone.start().then(() => {
-            state.initPadFX()
-            const freshState = get()
-            freshState.applyPadPreset(freshState.padPreset)
-            const key = freshState.currentSongKey ?? 'C'
-            const notes = getChordNotes(key, freshState.padChordType)
-            if (freshState.padGainNode) {
-              freshState.padGainNode.volume.value = -60
-              freshState.setPadNotes(notes)
-              freshState.setPadVolume(freshState.padVolume)
-              const padFadeIn = freshState.settings?.pad_fade_in_speed ?? 2
-              freshState.padGainNode.volume.rampTo(Tone.gainToDb(freshState.padVolume / 100), padFadeIn)
-              set({ padEnabled: true })
-            }
-          })
-        }
-        return
-    }
-    
-    let newActiveSectionId = null
-    for (const s of state.currentSongSections) {
-       if (seconds >= s.start && seconds < s.end) {
-          newActiveSectionId = s.id
-          break
-       }
-    }
-
-    if (newActiveSectionId !== state.activeSectionId) {
-      // Section changed naturally — check for queued section
-      if (state.queuedSectionId) {
-        const queuedId = state.queuedSectionId
-        set({ currentTime: seconds, activeSectionId: newActiveSectionId })
-        get().seekToSection(queuedId)
-        animationFrameId = requestAnimationFrame(get()._updateTime)
-        return
-      }
-    }
-
-    // Check for upcoming section transitions (countdown: 4s before) - only if cues enabled
-    const SECTION_COUNTDOWN = 4
-    let newUpcomingSectionId: string | null = null
-    if (state.cuesEnabled) {
-      for (const s of state.currentSongSections) {
-        const timeUntilStart = s.start - seconds
-        if (timeUntilStart > 0 && timeUntilStart <= SECTION_COUNTDOWN) {
-          newUpcomingSectionId = s.id
-          break
-        }
-      }
-    }
-
-    // Check band cues for countdown activation (only if enabled)
-    let newActiveCueId: string | null = null
-    if (state.cuesEnabled) {
-      for (const cue of state.currentSongCues) {
-        const cueStart = cue.timestamp - cue.countdown_seconds
-        if (seconds >= cueStart && seconds < cue.timestamp) {
-          newActiveCueId = cue.id
-          break
-        }
-      }
-    }
-
-    set({
-        currentTime: seconds,
-        ...(newActiveSectionId !== state.activeSectionId ? { activeSectionId: newActiveSectionId } : {}),
-        ...(newActiveCueId !== state.activeCueId ? { activeCueId: newActiveCueId } : {}),
-        ...(newUpcomingSectionId !== state.upcomingSectionId ? { upcomingSectionId: newUpcomingSectionId } : {}),
-    })
-    animationFrameId = requestAnimationFrame(get()._updateTime)
-  },
-
-  togglePlay: async () => {
-    const state = get()
-    if (!state.isReady) return
-
-    await Tone.start()
-
-    if (state.isPlaying) {
-      set({ isPlaying: false })
-      if (state.masterFadeNode) {
-        state.masterFadeNode.volume.rampTo(-60, 1)
-      }
-      pauseTimeoutId = setTimeout(() => {
-        Tone.Transport.pause()
-        if (animationFrameId) cancelAnimationFrame(animationFrameId)
-        pauseTimeoutId = null
-      }, 1000)
-    } else {
-      if (pauseTimeoutId) {
-        clearTimeout(pauseTimeoutId)
-        pauseTimeoutId = null
-      }
-      
-      if (state.masterFadeNode) {
-        if (state.fadeInDuration > 0) {
-          state.masterFadeNode.volume.value = -60
-          state.masterFadeNode.volume.rampTo(0, state.fadeInDuration)
-        } else {
-          state.masterFadeNode.volume.rampTo(0, 1)
-        }
-      }
-
-      // Pad Auto-Transition Out
-      if (state.padAutoTransition && state.padEnabled && state.padGainNode) {
-        const padFadeOut = state.settings?.pad_fade_out_speed ?? 4
-        state.padGainNode.volume.rampTo(-60, padFadeOut)
-        setTimeout(() => {
-          if (get().isPlaying) {
-            set({ padEnabled: false })
-            get().disposePadAudio()
-          }
-        }, padFadeOut * 1000 + 500)
-      }
-
-      if (state.fadeOutDuration > 0 && state.masterFadeNode && state.duration > state.fadeOutDuration) {
-        const fadeOutTime = state.duration - state.fadeOutDuration
-        Tone.Transport.schedule(() => {
-          get().triggerFadeOut()
-        }, fadeOutTime)
-      }
-
-      Tone.Transport.start()
-      set({ isPlaying: true })
-      get()._updateTime()
-    }
-  },
-
-  setMasterVolume: (val) => {
-    Tone.Destination.volume.value = Tone.gainToDb(val / 100)
-    set({ masterVolume: val })
-  },
-
-  setStemVolume: (stemName, val) => {
-    set((state) => {
-      const stem = state.stems[stemName]
-      if (stem.panVolNode && !stem.muted) {
-         stem.panVolNode.volume.value = Tone.gainToDb(val / 100)
-      }
-      return { stems: { ...state.stems, [stemName]: { ...stem, volume: val } } }
-    })
-    get().recalculateMutes()
+  /** Applique l'état de mixage courant au graphe, et le mémorise. */
+  const refléterMixage = (): void => {
+    engine.applyMix(get().stems)
     get()._triggerMixerSave()
-  },
+  }
 
-  setStemPan: (stemName, val) => {
-    const clamped = Math.max(-1, Math.min(1, val))
-    set((state) => {
-      const stem = state.stems[stemName]
-      if (stem.panVolNode) {
-        stem.panVolNode.pan.value = clamped
+  return {
+    activeTab: 'player',
+    setActiveTab: (tab) => set({ activeTab: tab }),
+
+    audioEngine: engine,
+
+    isPlaying: false,
+    isReady: false,
+    isLoading: false,
+    loadingProgress: 0,
+    currentTime: 0,
+    duration: 0,
+    masterVolume: 80,
+    stems: defaultStems(),
+    loadedStems: [],
+
+    currentSongId: null,
+    currentSongTitle: '',
+    currentSongArtist: '',
+    currentSongBpm: null,
+    currentSongKey: null,
+    isLooping: false,
+    autoplay: true,
+
+    fadeInDuration: 0,
+    fadeOutDuration: 0,
+    persistMixer: false,
+
+    _triggerMixerSave: () => {
+      const state = get()
+      // En mode « conserver le mixage », le réglage suit l'utilisateur d'un
+      // chant à l'autre : l'attacher à un chant n'aurait pas de sens.
+      if (state.persistMixer || !state.currentSongId) return
+
+      if (differe.mixerSave) clearTimeout(differe.mixerSave)
+      const songId = state.currentSongId
+      const mixage = serialisableMix(state.stems)
+      const masterVolume = state.masterVolume
+
+      differe.mixerSave = setTimeout(() => {
+        differe.mixerSave = null
+        const enregistre = { stems: mixage as Record<StemName, StemState>, masterVolume }
+        api
+          .updateMixerState(songId, enregistre)
+          // La bibliothèque détient l'objet `Song` que rechargera le prochain
+          // retour sur ce chant : sans cette mise à jour, elle servirait un
+          // mixage périmé alors que la base, elle, est à jour.
+          .then(() => get().patchSong(songId, { mixer_state: enregistre }))
+          .catch((e) => console.error('Failed to save mixer state', e))
+      }, MIXER_SAVE_DEBOUNCE_MS)
+    },
+
+    _updateTime: () => {
+      const seconds = engine.position
+      const state = get()
+
+      if (state.isLooping && seconds < state.currentTime - 0.1) {
+        set({ loopCount: state.loopCount + 1 })
       }
-      return { stems: { ...state.stems, [stemName]: { ...stem, pan: clamped } } }
-    })
-    get()._triggerMixerSave()
-  },
 
-  toggleMute: (stemName) => {
-    set((state) => {
-      const stem = state.stems[stemName]
-      return { stems: { ...state.stems, [stemName]: { ...stem, muted: !stem.muted } } }
-    })
-    get().recalculateMutes()
-    get()._triggerMixerSave()
-  },
-
-  toggleSolo: (stemName) => {
-    set((state) => {
-      const stem = state.stems[stemName]
-      return { stems: { ...state.stems, [stemName]: { ...stem, solo: !stem.solo } } }
-    })
-    get().recalculateMutes()
-    get()._triggerMixerSave()
-  },
-
-  recalculateMutes: () => {
-    const state = get()
-    const anySolo = Object.values(state.stems).some(s => s.solo)
-
-    for (const stem of Object.values(state.stems)) {
-       if (!stem.panVolNode) continue
-       let shouldBeMuted = stem.muted
-       if (anySolo && !stem.solo) shouldBeMuted = true
-
-       stem.panVolNode.mute = shouldBeMuted
-       if (!shouldBeMuted) {
-           stem.panVolNode.volume.value = Tone.gainToDb(stem.volume / 100)
-       }
-    }
-  },
-
-  seek: (time) => {
-    Tone.Transport.seconds = time
-    set({ currentTime: time })
-  },
-
-  seekToSection: (sectionId) => {
-    const section = get().currentSongSections.find(s => s.id === sectionId)
-    if (section) {
-        Tone.Transport.seconds = section.start
-        set({ currentTime: section.start, activeSectionId: section.id, selectedSectionId: section.id, queuedSectionId: null })
-    }
-  },
-
-  queueSection: (sectionId) => {
-    const state = get()
-    const navMode = state.settings?.section_nav_mode ?? 'finish_first'
-    if (navMode === 'immediate' || !state.isPlaying) {
-      state.seekToSection(sectionId)
-    } else {
-      set({ queuedSectionId: sectionId, selectedSectionId: sectionId })
-    }
-  },
-
-  setSelectedSection: (id) => set({ selectedSectionId: id }),
-
-  toggleLoop: () => {
-    const state = get()
-    if (state.isLooping) {
-        Tone.Transport.loop = false
-        set({ isLooping: false, loopCount: 0 })
-    } else {
-        // Support custom loop region first
-        if (state.loopMode === 'custom' && state.customLoopStart !== null && state.customLoopEnd !== null) {
-          let loopStart = state.customLoopStart
-          let loopEnd = state.customLoopEnd
-          if (state.beatQuantize && state.currentSongBpm) {
-            const beatDur = 60 / state.currentSongBpm
-            loopStart = Math.round(loopStart / beatDur) * beatDur
-            loopEnd = Math.round(loopEnd / beatDur) * beatDur
-          }
-          Tone.Transport.setLoopPoints(loopStart, loopEnd)
-          Tone.Transport.loop = true
-          set({ isLooping: true, loopCount: 0 })
-          return
-        }
-
-        const section = state.currentSongSections.find(s => s.id === state.activeSectionId)
-        if (section) {
-            let loopStart = section.start
-            let loopEnd = section.end
-            if (state.beatQuantize && state.currentSongBpm) {
-              const beatDur = 60 / state.currentSongBpm
-              loopStart = Math.round(loopStart / beatDur) * beatDur
-              loopEnd = Math.round(loopEnd / beatDur) * beatDur
-            }
-            Tone.Transport.setLoopPoints(loopStart, loopEnd)
-            Tone.Transport.loop = true
-            set({ isLooping: true, loopCount: 0 })
-        }
-    }
-  },
-
-  triggerFadeIn: () => {
-    const state = get()
-    if (state.masterFadeNode && state.fadeInDuration > 0) {
-      state.masterFadeNode.volume.rampTo(0, state.fadeInDuration)
-    }
-  },
-
-  triggerFadeOut: () => {
-    const state = get()
-    if (state.masterFadeNode && state.fadeOutDuration > 0) {
-      state.masterFadeNode.volume.rampTo(-60, state.fadeOutDuration)
-    }
-  },
-
-  setFadeIn: (seconds) => {
-    set({ fadeInDuration: seconds })
-    const { currentSongId } = get()
-    if (currentSongId) {
-      api.updateFade(currentSongId, { fade_in: seconds, fade_out: get().fadeOutDuration }).catch(console.error)
-    }
-  },
-
-  setFadeOut: (seconds) => {
-    set({ fadeOutDuration: seconds })
-    const { currentSongId } = get()
-    if (currentSongId) {
-      api.updateFade(currentSongId, { fade_in: get().fadeInDuration, fade_out: seconds }).catch(console.error)
-    }
-  },
-
-  setPersistMixer: (val) => set({ persistMixer: val }),
-
-  toggleAutoplay: () => set(state => ({ autoplay: !state.autoplay })),
-
-  // Section actions
-  setSections: (sections) => set({ currentSongSections: sections }),
-
-  addSection: async (sectionParams) => {
-    const { currentSongId } = get()
-    if (!currentSongId) return
-    try {
-      const newSection = await api.addSection(currentSongId, sectionParams)
-      const sections = [...get().currentSongSections, newSection].sort((a, b) => a.start - b.start)
-      set({ currentSongSections: sections })
-    } catch (e) {
-      console.error("Failed to add section", e)
-    }
-  },
-
-  updateSection: async (sectionId, updates) => {
-    const { currentSongId } = get()
-    if (!currentSongId) return
-
-    // Optimistic update: apply to state immediately
-    const sections = get().currentSongSections.map(s => s.id === sectionId ? { ...s, ...updates } : s)
-    sections.sort((a, b) => a.start - b.start)
-    set({ currentSongSections: sections })
-
-    // If looping on this section, update Transport loop points live
-    const state = get()
-    if (state.isLooping && state.activeSectionId === sectionId) {
-      const updated = sections.find(s => s.id === sectionId)
-      if (updated) {
-        Tone.Transport.setLoopPoints(updated.start, updated.end)
-      }
-    }
-
-    // Persist to backend (fire-and-forget, state already updated)
-    api.updateSectionById(currentSongId, sectionId, updates).catch(e => {
-      console.error("Failed to save section update", e)
-    })
-  },
-
-  deleteSection: async (sectionId) => {
-    const { currentSongId, currentSongSections, activeSectionId } = get()
-    if (!currentSongId) return
-    try {
-      await api.deleteSectionById(currentSongId, sectionId)
-      const sections = currentSongSections.filter(s => s.id !== sectionId)
-      set({ 
-        currentSongSections: sections,
-        ...(activeSectionId === sectionId ? { activeSectionId: null } : {})
-      })
-    } catch (e) {
-      console.error("Failed to delete section", e)
-    }
-  },
-
-  redetectSections: async () => {
-    const { currentSongId } = get()
-    if (!currentSongId) return
-    try {
-      const sections = await api.redetectSections(currentSongId)
-      set({ currentSongSections: sections })
-    } catch (e) {
-      console.error("Failed to redetect sections", e)
-    }
-  },
-
-  loadSong: async (song) => {
-    const state = get()
-    const songId = song.id
-    const stemList = song.stems
-
-    // Stop the current pad immediately (no await - don't block)
-    if (state.padEnabled) {
-      state.stopPadAudio()
-      set({ padEnabled: false })
-    }
-
-    // ✅ Set metadata IMMEDIATELY (key, bpm, etc.) so pad can start with correct tonality
-    set({
-      currentSongId: songId,
-      currentSongKey: song.key,
-      currentSongBpm: song.bpm,
-      currentSongTitle: song.title || 'Inconnu',
-      currentSongArtist: song.artist || 'Inconnu',
-      currentSongSections: song.sections || [],
-      currentSongCues: song.cues || [],
-      fadeInDuration: song.fade_in || state.settings?.default_fade_in || 0,
-      fadeOutDuration: song.fade_out || state.settings?.default_fade_out || 0,
-    })
-
-    // Start the new pad IMMEDIATELY (before stopping stems) to bridge the gap
-    if (state.padAutoTransition && state.isReady) {
-      Tone.start().then(() => {
-        const settings = (get() as any).settings
-        const padSource: string = settings?.pad_source ?? 'synth'
-        const padVolume = get().padVolume
-        const padFadeIn = settings?.pad_fade_in_speed ?? 2
-
-        if (padSource === 'synth') {
-          state.initPadFX()
-          const freshState = get()
-          freshState.applyPadPreset(freshState.padPreset)
-          const key = freshState.currentSongKey ?? freshState.padKey ?? 'C'
-          const notes = getChordNotes(key, freshState.padChordType)
-          if (freshState.padGainNode) {
-            freshState.padGainNode.volume.value = -60
-            freshState.setPadNotes(notes)
-            freshState.padGainNode.volume.rampTo(Tone.gainToDb(padVolume / 100), padFadeIn)
-            set({ padEnabled: true })
-          }
-        } else {
-          // File mode: build FX chain and create player with onload callback
-          // so it starts as soon as THIS file is loaded, not waiting for stems
-          state.initPadFX()
-          const freshState = get()
-          const player = freshState.padFilePlayer
-          if (player && freshState.padGainNode) {
-            const gainNode = freshState.padGainNode
-            gainNode.volume.value = -60
-            // Use the player's own buffer load event
-            if (player.loaded) {
-              player.start(0, 3)
-              gainNode.volume.rampTo(Tone.gainToDb(padVolume / 100), padFadeIn)
-              set({ padEnabled: true })
-            } else {
-              const checkLoaded = setInterval(() => {
-                if (player.loaded) {
-                  clearInterval(checkLoaded)
-                  try {
-                    player.start(0, 3)
-                    gainNode.volume.rampTo(Tone.gainToDb(padVolume / 100), padFadeIn)
-                    set({ padEnabled: true })
-                  } catch { /* player may have been disposed */ }
-                }
-              }, 50)
-              // Safety timeout: stop checking after 10s
-              setTimeout(() => clearInterval(checkLoaded), 10000)
-            }
-          }
-        }
-      }).catch(console.error)
-    }
-
-    // Now fade out the old song stems
-    if (state.isPlaying && state.masterFadeNode) {
-      set({ isPlaying: false })
-      state.masterFadeNode.volume.rampTo(-60, 1)
-      await new Promise(resolve => setTimeout(resolve, 1000))
-    }
-
-    const loadId = ++currentLoadId
-    if (pendingPhase2Players) {
-      pendingPhase2Players.dispose()
-      pendingPhase2Players = null
-    }
-
-    // Stop Tone transport
-    Tone.Transport.stop()
-    Tone.Transport.cancel()
-
-    const savedSettings = state.persistMixer ?
-      Object.fromEntries(Object.entries(state.stems).map(([name, s]) => [name, { volume: s.volume, muted: s.muted, pan: s.pan }])) :
-      {}
-
-    if (animationFrameId) {
-      cancelAnimationFrame(animationFrameId)
-      animationFrameId = null
-    }
-    Object.values(get().stems).forEach(s => {
-      s.player?.dispose()
-      s.panVolNode?.dispose()
-    })
-    get().masterFadeNode?.dispose()
-    
-    // Initial stems with persistence applied
-    const newDefaultStems = defaultStems()
-    if (state.persistMixer) {
-      Object.keys(newDefaultStems).forEach(name => {
-        const sName = name as StemName
-        if (savedSettings[sName]) {
-          newDefaultStems[sName].volume = savedSettings[sName].volume
-          newDefaultStems[sName].muted = savedSettings[sName].muted
-          newDefaultStems[sName].pan = savedSettings[sName].pan ?? 0
-        }
-      })
-    }
-
-    set({ 
-      isReady: false, 
-      isLoading: true, 
-      loadingProgress: 0, 
-      isPlaying: false, 
-      currentTime: 0, 
-      duration: 0, 
-      stems: newDefaultStems, 
-      masterFadeNode: null 
-    })
-
-    try {
-      // Load stems (metadata already set above)
-      const masterFadeNode = new Tone.Volume(0).toDestination()
-
-      // Load ALL stems at once (browser parallelizes 6+ connections)
-      const allUrls = Object.fromEntries(stemList.map(s => [s, `/api/songs/${songId}/stems/${s}.ogg`]))
-      const allPlayers = new Tone.Players({
-        urls: allUrls,
-        onload: () => {
-          if (currentLoadId !== loadId) return
-          set({ loadingProgress: 1 })
-        },
-      })
-
-      // Wait for stems to load
-      await new Promise<void>((resolve) => {
-        const check = () => {
-          if (currentLoadId !== loadId) { resolve(); return }
-          if (allPlayers.loaded) { resolve(); return }
-          setTimeout(check, 30)
-        }
-        check()
-      })
-
-      if (currentLoadId !== loadId) {
-        allPlayers.dispose()
-        masterFadeNode.dispose()
+      if (seconds >= state.duration) {
+        engine.stop()
+        set({
+          isPlaying: false,
+          currentTime: 0,
+          activeSectionId: null,
+          upcomingSectionId: null,
+          activeCueId: null,
+        })
+        if (state.padAutoTransition && !state.padEnabled) void state.startPad()
         return
       }
 
-      let longestDuration = 0
-      const updatedStems = { ...newDefaultStems }
-
-      for (const name of stemList) {
-        const player = allPlayers.player(name)
-        if (player.buffer.duration > longestDuration) longestDuration = player.buffer.duration
-
-        const sName = name as StemName
-        const stemPan = updatedStems[sName].pan ?? 0
-        const stemVol = updatedStems[sName].muted ? -Infinity : Tone.gainToDb(updatedStems[sName].volume / 100)
-        const panVolNode = new Tone.PanVol(stemPan, stemVol)
-        panVolNode.mute = updatedStems[sName].muted
-
-        player.connect(panVolNode)
-        panVolNode.connect(masterFadeNode)
-        player.sync().start(0)
-
-        updatedStems[sName].player = player
-        updatedStems[sName].panVolNode = panVolNode
+      let sectionActive: string | null = null
+      for (const section of state.currentSongSections) {
+        if (seconds >= section.start && seconds < section.end) {
+          sectionActive = section.id
+          break
+        }
       }
 
-      const songDuration = song.duration || longestDuration
-
-      // Auto-load saved mixer state if available and not 'keep' mode
-      if (!get().persistMixer && song.mixer_state && song.mixer_state.stems) {
-         Object.keys(updatedStems).forEach(name => {
-            const sName = name as StemName
-            const saved = song.mixer_state!.stems[sName]
-            if (saved) {
-               updatedStems[sName].volume = saved.volume
-               updatedStems[sName].muted = saved.muted
-               updatedStems[sName].pan = (saved as any).pan ?? 0
-               if (updatedStems[sName].panVolNode) {
-                  updatedStems[sName].panVolNode!.volume.value = Tone.gainToDb(saved.volume / 100)
-                  updatedStems[sName].panVolNode!.mute = saved.muted
-                  updatedStems[sName].panVolNode!.pan.value = (saved as any).pan ?? 0
-               }
-            }
-         })
-         Tone.Destination.volume.value = Tone.gainToDb(song.mixer_state.masterVolume / 100)
-         set({ masterVolume: song.mixer_state.masterVolume })
+      // Une section mise en file prend la main dès que la précédente se termine.
+      if (sectionActive !== state.activeSectionId && state.queuedSectionId) {
+        const enFile = state.queuedSectionId
+        set({ currentTime: seconds, activeSectionId: sectionActive })
+        get().seekToSection(enFile)
+        return
       }
 
-      // Update final ready state (metadata already set at the beginning)
+      let sectionAVenir: string | null = null
+      let cueActive: string | null = null
+      if (state.cuesEnabled) {
+        for (const section of state.currentSongSections) {
+          const restant = section.start - seconds
+          if (restant > 0 && restant <= SECTION_COUNTDOWN_SECONDS) {
+            sectionAVenir = section.id
+            break
+          }
+        }
+        for (const cue of state.currentSongCues) {
+          if (seconds >= cue.timestamp - cue.countdown_seconds && seconds < cue.timestamp) {
+            cueActive = cue.id
+            break
+          }
+        }
+      }
+
       set({
-        isReady: true,
-        isLoading: false,
-        loadingProgress: 1,
-        duration: songDuration,
-        stems: updatedStems,
-        masterFadeNode,
-        activeCueId: null,
-        upcomingSectionId: null,
+        currentTime: seconds,
+        ...(sectionActive !== state.activeSectionId ? { activeSectionId: sectionActive } : {}),
+        ...(cueActive !== state.activeCueId ? { activeCueId: cueActive } : {}),
+        ...(sectionAVenir !== state.upcomingSectionId ? { upcomingSectionId: sectionAVenir } : {}),
+      })
+    },
+
+    togglePlay: async () => {
+      const state = get()
+      if (!state.isReady) return
+
+      if (state.isPlaying) {
+        set({ isPlaying: false })
+        engine.pause()
+        return
+      }
+
+      if (state.padAutoTransition && state.padEnabled) {
+        state.fadeOutPad(state.settings?.pad_fade_out_speed ?? 4, () => get().isPlaying)
+      }
+
+      if (state.fadeOutDuration > 0 && state.duration > state.fadeOutDuration) {
+        engine.scheduleAt(state.duration - state.fadeOutDuration, () => get().triggerFadeOut())
+      }
+
+      await engine.start(state.fadeInDuration)
+      set({ isPlaying: true })
+    },
+
+    setMasterVolume: (val) => {
+      engine.setMasterVolume(val)
+      set({ masterVolume: val })
+      get()._triggerMixerSave()
+    },
+
+    setStemVolume: (stemName, val) => {
+      set((state) => ({
+        stems: { ...state.stems, [stemName]: { ...state.stems[stemName], volume: val } },
+      }))
+      refléterMixage()
+    },
+
+    setStemPan: (stemName, val) => {
+      const borne = Math.max(-1, Math.min(1, val))
+      set((state) => ({
+        stems: { ...state.stems, [stemName]: { ...state.stems[stemName], pan: borne } },
+      }))
+      refléterMixage()
+    },
+
+    toggleMute: (stemName) => {
+      set((state) => ({
+        stems: {
+          ...state.stems,
+          [stemName]: { ...state.stems[stemName], muted: !state.stems[stemName].muted },
+        },
+      }))
+      refléterMixage()
+    },
+
+    toggleSolo: (stemName) => {
+      set((state) => ({
+        stems: {
+          ...state.stems,
+          [stemName]: { ...state.stems[stemName], solo: !state.stems[stemName].solo },
+        },
+      }))
+      refléterMixage()
+    },
+
+    recalculateMutes: () => engine.applyMix(get().stems),
+
+    seek: (time) => {
+      engine.seek(time)
+      set({ currentTime: time })
+    },
+
+    seekToSection: (sectionId) => {
+      const section = get().currentSongSections.find((s) => s.id === sectionId)
+      if (!section) return
+      engine.seek(section.start)
+      set({
+        currentTime: section.start,
+        activeSectionId: section.id,
+        selectedSectionId: section.id,
+        queuedSectionId: null,
+      })
+    },
+
+    queueSection: (sectionId) => {
+      const state = get()
+      const mode = state.settings?.section_nav_mode ?? 'finish_first'
+      if (mode === 'immediate' || !state.isPlaying) {
+        state.seekToSection(sectionId)
+      } else {
+        set({ queuedSectionId: sectionId, selectedSectionId: sectionId })
+      }
+    },
+
+    toggleLoop: () => {
+      const state = get()
+      if (state.isLooping) {
+        engine.setLooping(false)
+        set({ isLooping: false, loopCount: 0 })
+        return
+      }
+
+      const quantifier = (valeur: number): number => {
+        if (!state.beatQuantize || !state.currentSongBpm) return valeur
+        const battement = 60 / state.currentSongBpm
+        return Math.round(valeur / battement) * battement
+      }
+
+      const region =
+        state.loopMode === 'custom' && state.customLoopStart !== null && state.customLoopEnd !== null
+          ? { start: state.customLoopStart, end: state.customLoopEnd }
+          : state.currentSongSections.find((s) => s.id === state.activeSectionId)
+
+      if (!region) return
+      engine.setLoopPoints(quantifier(region.start), quantifier(region.end))
+      engine.setLooping(true)
+      set({ isLooping: true, loopCount: 0 })
+    },
+
+    triggerFadeIn: () => engine.fadeIn(get().fadeInDuration),
+    triggerFadeOut: () => engine.fadeOut(get().fadeOutDuration),
+
+    setFadeIn: (seconds) => {
+      set({ fadeInDuration: seconds })
+      const { currentSongId, fadeOutDuration } = get()
+      if (currentSongId) {
+        api
+          .updateFade(currentSongId, { fade_in: seconds, fade_out: fadeOutDuration })
+          .then(() => get().patchSong(currentSongId, { fade_in: seconds }))
+          .catch(console.error)
+      }
+    },
+
+    setFadeOut: (seconds) => {
+      set({ fadeOutDuration: seconds })
+      const { currentSongId, fadeInDuration } = get()
+      if (currentSongId) {
+        api
+          .updateFade(currentSongId, { fade_in: fadeInDuration, fade_out: seconds })
+          .then(() => get().patchSong(currentSongId, { fade_out: seconds }))
+          .catch(console.error)
+      }
+    },
+
+    setPersistMixer: (val) => set({ persistMixer: val }),
+
+    toggleAutoplay: () => set((state) => ({ autoplay: !state.autoplay })),
+
+    loadSong: async (song) => {
+      const state = get()
+      const songId = song.id
+
+      if (state.padEnabled) {
+        void state.stopPad()
+      }
+
+      // Métadonnées publiées tout de suite : le pad doit pouvoir démarrer dans
+      // la bonne tonalité sans attendre le décodage des stems.
+      set({
+        currentSongId: songId,
+        currentSongKey: song.key,
+        currentSongBpm: song.bpm,
+        currentSongTitle: song.title || 'Inconnu',
+        currentSongArtist: song.artist || 'Inconnu',
+        currentSongSections: song.sections || [],
+        currentSongCues: song.cues || [],
+        fadeInDuration: song.fade_in || state.settings?.default_fade_in || 0,
+        fadeOutDuration: song.fade_out || state.settings?.default_fade_out || 0,
       })
 
-      // Update playing pad to new song tonality if Auto
-      if (get().padEnabled && get().padKey === null && song.key) {
-          const { root, type } = normalizeKey(song.key)
-          const targetChordType = type ?? get().padChordType
-          const notes = getChordNotes(root, targetChordType)
-          get().setPadNotes(notes)
+      // Le pad démarre avant l'arrêt des stems : c'est lui qui comble le trou.
+      if (state.padAutoTransition && state.isReady) {
+        void get().startPad()
       }
 
-      get().recalculateMutes()
-
-      // Auto-play when ready
-      if (get().autoplay && !get().isPlaying) {
-        get().togglePlay()
+      if (state.isPlaying) {
+        set({ isPlaying: false })
+        engine.fadeOut(SONG_SWITCH_FADE_SECONDS)
+        await new Promise((resolve) => setTimeout(resolve, SONG_SWITCH_FADE_SECONDS * 1000))
       }
 
-      // Prefetch next song in the library
-      try {
-        const songs = (get() as any).songs ?? []
-        const currentIndex = songs.findIndex((s: any) => s.id === songId)
-        if (currentIndex >= 0 && currentIndex < songs.length - 1) {
-          const nextSong = songs[currentIndex + 1]
-          if (nextSong?.stems?.length > 0) {
-            // Prefetch by creating hidden <link rel="prefetch"> tags
-            for (const stem of nextSong.stems) {
-              const link = document.createElement('link')
-              link.rel = 'prefetch'
-              link.href = `/api/songs/${nextSong.id}/stems/${stem}.ogg`
-              link.as = 'fetch'
-              document.head.appendChild(link)
-            }
+      // Trois sources possibles pour le mixage de départ, par ordre de priorité.
+      const mixage = defaultStems()
+      let masterVolume = get().masterVolume
+      if (state.persistMixer) {
+        for (const name of Object.keys(mixage) as StemName[]) {
+          mixage[name] = { ...state.stems[name] }
+        }
+      } else if (song.mixer_state?.stems) {
+        for (const name of Object.keys(mixage) as StemName[]) {
+          const enregistre = song.mixer_state.stems[name]
+          if (!enregistre) continue
+          mixage[name] = {
+            ...mixage[name],
+            volume: enregistre.volume,
+            muted: enregistre.muted,
+            pan: enregistre.pan ?? 0,
           }
         }
-      } catch { /* prefetch is best-effort */ }
-    } catch (e) {
-      console.error('Failed to load song', e)
-      set({ isLoading: false, isReady: false })
-    }
-  },
+        masterVolume = song.mixer_state.masterVolume
+      }
 
-  // Cue actions
-  addCue: async (cueParams) => {
-    const { currentSongId } = get()
-    if (!currentSongId) return
-    try {
-      const newCue = await api.addCue(currentSongId, cueParams)
-      const cues = [...get().currentSongCues, newCue].sort((a, b) => a.timestamp - b.timestamp)
-      set({ currentSongCues: cues })
-    } catch (e) {
-      console.error("Failed to add cue", e)
-    }
-  },
+      set({
+        isReady: false,
+        isLoading: true,
+        loadingProgress: 0,
+        isPlaying: false,
+        currentTime: 0,
+        duration: 0,
+        stems: mixage,
+        loadedStems: [],
+        masterVolume,
+      })
 
-  updateCue: async (cueId, updates) => {
-    const { currentSongId } = get()
-    if (!currentSongId) return
-    const cues = get().currentSongCues.map(c => c.id === cueId ? { ...c, ...updates } : c)
-    cues.sort((a, b) => a.timestamp - b.timestamp)
-    set({ currentSongCues: cues })
-    api.updateCueById(currentSongId, cueId, updates).catch(e => {
-      console.error("Failed to save cue update", e)
-    })
-  },
+      try {
+        const { duration, stems } = await engine.load(
+          { id: songId, stems: song.stems as StemName[], duration: song.duration },
+          { stems: mixage, masterVolume },
+        )
 
-  deleteCue: async (cueId) => {
-    const { currentSongId, currentSongCues } = get()
-    if (!currentSongId) return
-    try {
-      await api.deleteCueById(currentSongId, cueId)
-      set({ currentSongCues: currentSongCues.filter(c => c.id !== cueId) })
-    } catch (e) {
-      console.error("Failed to delete cue", e)
-    }
-  },
+        set({
+          isReady: true,
+          isLoading: false,
+          loadingProgress: 1,
+          duration,
+          loadedStems: stems,
+          activeCueId: null,
+          upcomingSectionId: null,
+        })
 
-  toggleCues: () => set(state => ({
-    cuesEnabled: !state.cuesEnabled,
-    activeCueId: state.cuesEnabled ? null : state.activeCueId,
-    upcomingSectionId: state.cuesEnabled ? null : state.upcomingSectionId
-  })),
-})
+        get().syncPadToSongKey(song.key)
+        engine.applyMix(get().stems)
+
+        if (get().autoplay && !get().isPlaying) {
+          void get().togglePlay()
+        }
+        get().prefetchNextSong(songId)
+      } catch (erreur) {
+        // Un chargement annulé l'a été par un autre, déjà en cours : il est
+        // seul légitime à écrire dans l'état.
+        if (erreur instanceof LoadAbortedError) return
+        console.error('Failed to load song', erreur)
+        set({ isLoading: false, isReady: false })
+      }
+    },
+  }
+}

@@ -1,5 +1,6 @@
 import type { StateCreator } from 'zustand'
-import * as Tone from 'tone'
+import { SILENCE_DB } from '../audio/types'
+import { volumeToDb } from '../audio/units'
 import type { LoopMode, WorshipMode, DynamicPreset, StemName } from '../types'
 import type { RootStore } from './playerStore'
 
@@ -70,7 +71,7 @@ export const createWorshipSlice: StateCreator<RootStore, [], [], WorshipSlice> =
   setCustomLoop: (start, end) => {
     set({ customLoopStart: start, customLoopEnd: end })
     if (start !== null && end !== null) {
-      Tone.Transport.setLoopPoints(start, end)
+      get().audioEngine.setLoopPoints(start, end)
     }
   },
 
@@ -82,23 +83,22 @@ export const createWorshipSlice: StateCreator<RootStore, [], [], WorshipSlice> =
   applyDynamicPreset: (preset) => {
     const state = get()
     const duration = getCrossfade(get)
+    const engine = state.audioEngine
+    // Les rampes s'appliquent au player, jamais au canal du mixer : un preset
+    // d'ambiance ne doit pas effacer les réglages de la table.
+    const chargé = (name: StemName) => state.loadedStems.includes(name)
 
     if (preset === null) {
-      // Restore to saved volumes
       const saved = state._savedStemVolumes
       for (const name of ALL_STEMS) {
         const stem = state.stems[name]
-        if (!stem?.player) continue
-        const target = saved[name] ?? stem.volume
-        if (!stem.muted) {
-          stem.player.volume.rampTo(Tone.gainToDb(target / 100), duration)
-        }
+        if (!chargé(name) || stem.muted) continue
+        engine.rampStem(name, volumeToDb(saved[name] ?? stem.volume), duration)
       }
       set({ activePreset: null })
       return
     }
 
-    // Save current volumes if not already saved
     if (state.activePreset === null) {
       const savedVolumes: Partial<Record<StemName, number>> = {}
       for (const name of ALL_STEMS) {
@@ -107,26 +107,13 @@ export const createWorshipSlice: StateCreator<RootStore, [], [], WorshipSlice> =
       set({ _savedStemVolumes: savedVolumes })
     }
 
-    if (preset === 'soft') {
-      // Fade SOFT_STEMS to -60dB, keep the rest as-is
-      for (const name of ALL_STEMS) {
-        const stem = state.stems[name]
-        if (!stem?.player || stem.muted) continue
-        if (SOFT_STEMS.includes(name)) {
-          stem.player.volume.rampTo(-60, duration)
-        } else {
-          // bring back to saved volume
-          const savedVol = (state._savedStemVolumes[name] ?? stem.volume)
-          stem.player.volume.rampTo(Tone.gainToDb(savedVol / 100), duration)
-        }
-      }
-    } else if (preset === 'full') {
-      // Bring all stems back to their saved volume
-      for (const name of ALL_STEMS) {
-        const stem = state.stems[name]
-        if (!stem?.player || stem.muted) continue
-        const savedVol = (state._savedStemVolumes[name] ?? stem.volume)
-        stem.player.volume.rampTo(Tone.gainToDb(savedVol / 100), duration)
+    for (const name of ALL_STEMS) {
+      const stem = state.stems[name]
+      if (!chargé(name) || stem.muted) continue
+      if (preset === 'soft' && SOFT_STEMS.includes(name)) {
+        engine.rampStem(name, SILENCE_DB, duration)
+      } else {
+        engine.rampStem(name, volumeToDb(state._savedStemVolumes[name] ?? stem.volume), duration)
       }
     }
 
@@ -142,9 +129,8 @@ export const createWorshipSlice: StateCreator<RootStore, [], [], WorshipSlice> =
       const saved: Partial<Record<StemName, number>> = {}
       for (const name of ALL_STEMS) {
         saved[name] = state.stems[name].volume
-        const stem = state.stems[name]
-        if (stem?.player && !stem.muted) {
-          stem.player.volume.rampTo(-60, duration)
+        if (state.loadedStems.includes(name) && !state.stems[name].muted) {
+          state.audioEngine.rampStem(name, SILENCE_DB, duration)
         }
       }
       const wasPadEnabled = state.padEnabled
@@ -169,9 +155,8 @@ export const createWorshipSlice: StateCreator<RootStore, [], [], WorshipSlice> =
       const saved = state._prayerSavedVolumes
       for (const name of ALL_STEMS) {
         const stem = state.stems[name]
-        if (!stem?.player || stem.muted) continue
-        const target = saved[name] ?? stem.volume
-        stem.player.volume.rampTo(Tone.gainToDb(target / 100), duration)
+        if (!state.loadedStems.includes(name) || stem.muted) continue
+        state.audioEngine.rampStem(name, volumeToDb(saved[name] ?? stem.volume), duration)
       }
 
       // If pad was off originally, turn it off
@@ -190,29 +175,19 @@ export const createWorshipSlice: StateCreator<RootStore, [], [], WorshipSlice> =
     if (origBpm && state.originalBpm === null) {
       set({ originalBpm: origBpm })
     }
-    for (const name of ALL_STEMS) {
-      const player = state.stems[name]?.player
-      if (player) {
-        player.playbackRate = clamped
-      }
-    }
+    state.audioEngine.setPlaybackRate(clamped)
     if (origBpm) {
-      Tone.Transport.bpm.value = origBpm * clamped
+      state.audioEngine.setBpm(origBpm * clamped)
     }
     set({ tempoAdjustment: clamped })
   },
 
   resetTempo: () => {
     const state = get()
-    for (const name of ALL_STEMS) {
-      const player = state.stems[name]?.player
-      if (player) {
-        player.playbackRate = 1.0
-      }
-    }
+    state.audioEngine.setPlaybackRate(1.0)
     const origBpm = state.originalBpm ?? state.currentSongBpm
     if (origBpm) {
-      Tone.Transport.bpm.value = origBpm
+      state.audioEngine.setBpm(origBpm)
     }
     set({ tempoAdjustment: 1.0 })
   },

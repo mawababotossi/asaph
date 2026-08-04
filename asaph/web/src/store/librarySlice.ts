@@ -18,6 +18,8 @@ export interface LibrarySlice {
   importLibrary: (file: File) => Promise<void>
   importSong: (file: File, title: string, artist: string, model: string) => Promise<{ song_id: string; job_id: string }>
   startJobPolling: (jobId: string) => void
+  prefetchNextSong: (currentSongId: string) => void
+  patchSong: (songId: string, patch: Partial<Song>) => void
 }
 
 export const createLibrarySlice: StateCreator<LibrarySlice> = (set, get) => ({
@@ -95,6 +97,42 @@ export const createLibrarySlice: StateCreator<LibrarySlice> = (set, get) => ({
     await get().fetchLibrary()
     await get().fetchJobStatus(res.job_id)
     return res
+  },
+
+  /**
+   * Recopie dans la bibliothèque une modification déjà écrite côté serveur.
+   *
+   * La bibliothèque est la **seule** source des objets `Song` : setlist, écran
+   * JOUER et rechargement d'un chant y puisent tous. Sans cette recopie, un
+   * mixage enregistré resterait absent de l'objet en mémoire et le chant
+   * reviendrait avec ses réglages d'il y a une heure.
+   */
+  patchSong: (songId, patch) => {
+    set((state) => ({
+      songs: state.songs.map((s) => (s.id === songId ? { ...s, ...patch } : s)),
+    }))
+  },
+
+  /**
+   * Demande au navigateur de précharger les stems du chant suivant.
+   *
+   * Vit ici parce que « le chant suivant » se lit dans la bibliothèque, pas
+   * dans le moteur audio — qui, lui, ne connaît qu'un chant à la fois. Effort
+   * au mieux : un échec de préchargement n'a aucune conséquence.
+   */
+  prefetchNextSong: (currentSongId) => {
+    const { songs } = get()
+    const index = songs.findIndex((s) => s.id === currentSongId)
+    const suivant = index >= 0 ? songs[index + 1] : undefined
+    if (!suivant?.stems?.length) return
+
+    for (const stem of suivant.stems) {
+      const link = document.createElement('link')
+      link.rel = 'prefetch'
+      link.href = `/api/songs/${suivant.id}/stems/${stem}.ogg`
+      link.as = 'fetch'
+      document.head.appendChild(link)
+    }
   },
 
   startJobPolling: (jobId: string) => {

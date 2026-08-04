@@ -1,56 +1,65 @@
-import type { StateCreator } from 'zustand'
-import type { PadFile } from '../types'
-import * as Tone from 'tone'
+/**
+ * État du pad. Aucune référence à Tone.js : les nœuds vivent dans `PadEngine`.
+ *
+ * Ce qui reste ici est de la théorie musicale (quelle note jouer pour quelle
+ * tonalité) et de la politique applicative (quand démarrer, quand s'effacer
+ * devant les stems). Le graphe audio, lui, est derrière une seule référence.
+ */
 
-export type PadPreset = 'warm' | 'bright' | 'strings'
+import type { StateCreator } from 'zustand'
+
+import { PadEngine } from '../audio/PadEngine'
+import type { PadPreset } from '../audio/PadEngine'
+import { SILENCE_DB } from '../audio/types'
+import { volumeToDb } from '../audio/units'
+import type { PadFile } from '../types'
+import type { RootStore } from './playerStore'
+
+export type { PadPreset }
 export type PadChordType = 'major' | 'minor'
 
+/** Fondu de sortie par défaut du pad, en secondes. */
+const PAD_FADE_OUT_SECONDS = 2
+/** Fondu d'entrée par défaut lors d'une transition automatique, en secondes. */
+const PAD_FADE_IN_SECONDS = 2
+/** Marge après un fondu avant de libérer le graphe. */
+const DISPOSE_MARGIN_MS = 500
+
 export interface PadSlice {
-  // State
   padEnabled: boolean
   padVolume: number // 0-100
-  padKey: string | null // null = auto
+  padKey: string | null // null = auto, suit la tonalité du chant
   padChordType: PadChordType
   padPreset: PadPreset
   padAutoTransition: boolean
-
-  // Internal Nodes (synth mode)
-  padSynth: Tone.PolySynth | null
-  padFilter: Tone.Filter | null
-  padChorus: Tone.Chorus | null
-  padReverb: Tone.Reverb | null
-  padDelay: Tone.FeedbackDelay | null
-  padLFO: Tone.LFO | null
-  padGainNode: Tone.Volume | null
   padCurrentNotes: string[]
-
-  // File mode
-  padFilePlayer: Tone.Player | null
   padActiveFileId: string | null
 
-  // Actions
+  /** Moteur de pad de ce store. */
+  padEngine: PadEngine
+
   togglePad: () => void
+  startPad: (fadeInSeconds?: number) => Promise<void>
+  stopPad: () => Promise<void>
+  fadeOutPad: (seconds: number, stillValid?: () => boolean) => void
   setPadVolume: (val: number) => void
   setPadKey: (key: string | null) => void
   setPadChordType: (type: PadChordType) => void
   setPadPreset: (preset: PadPreset) => void
   setPadAutoTransition: (val: boolean) => void
-  initPadFX: () => void
-  applyPadPreset: (preset: PadPreset) => void
-  setPadNotes: (newNotes: string[]) => void
-  stopPadAudio: () => Promise<void>
-  disposePadAudio: () => void
+  setPadNotes: (notes: string[]) => void
+  syncPadToSongKey: (key: string | null) => void
 }
 
 const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B']
 
 const FLAT_MAP: Record<string, string> = {
-  'Db': 'C#', 'Eb': 'D#', 'Gb': 'F#', 'Ab': 'G#', 'Bb': 'A#'
+  Db: 'C#',
+  Eb: 'D#',
+  Gb: 'F#',
+  Ab: 'G#',
+  Bb: 'A#',
 }
-
-// Track all active pad players (including crossfading ones) to stop them during transitions
-const activePadPlayers: Set<Tone.Player> = new Set()
-const activeGainNodes: Set<Tone.Volume> = new Set()
 
 export function normalizeKey(key: string | null): { root: string; type: 'major' | 'minor' | null } {
   if (!key) return { root: 'C', type: null }
@@ -68,18 +77,19 @@ export function normalizeKey(key: string | null): { root: string; type: 'major' 
 export function getChordNotes(key: string, chordType: PadChordType): string[] {
   const { root: normalizedRoot } = normalizeKey(key)
   const rootIndex = NOTE_NAMES.indexOf(normalizedRoot)
-  if (rootIndex === -1) return ['C1', 'G1', 'C2', 'E2', 'G2', 'C3'] // fallback
+  if (rootIndex === -1) return ['C1', 'G1', 'C2', 'E2', 'G2', 'C3'] // repli
   const third = chordType === 'major' ? 4 : 3
   const fifth = 7
 
-  // Wide voicing spread across 3 octaves: root1, 5th1, root2, 3rd2, 5th2, root3
+  // Voicing large sur trois octaves : fondamentale1, 5te1, fondamentale2,
+  // 3ce2, 5te2, fondamentale3.
   const voicing = [
-    { interval: 0, baseOctave: 1 },    // root in octave 1 (sub-bass)
-    { interval: fifth, baseOctave: 1 }, // 5th in octave 1 (foundation)
-    { interval: 0, baseOctave: 2 },     // root in octave 2
-    { interval: third, baseOctave: 2 }, // 3rd in octave 2
-    { interval: fifth, baseOctave: 2 }, // 5th in octave 2
-    { interval: 0, baseOctave: 3 },     // root in octave 3 (top)
+    { interval: 0, baseOctave: 1 },
+    { interval: fifth, baseOctave: 1 },
+    { interval: 0, baseOctave: 2 },
+    { interval: third, baseOctave: 2 },
+    { interval: fifth, baseOctave: 2 },
+    { interval: 0, baseOctave: 3 },
   ]
 
   return voicing.map(({ interval, baseOctave }) => {
@@ -89,29 +99,22 @@ export function getChordNotes(key: string, chordType: PadChordType): string[] {
   })
 }
 
-/**
- * Find the file matching a target note, or the closest one by chromatic distance.
- */
+/** Le fichier correspondant à la note visée, ou le plus proche chromatiquement. */
 export function findClosestNoteFile(files: PadFile[], targetNote: string): PadFile | null {
   if (files.length === 0) return null
   const targetIdx = NOTE_NAMES.indexOf(targetNote)
   if (targetIdx === -1) return files[0]
 
-  // Exact match first
-  const exact = files.find(f => f.note === targetNote)
+  const exact = files.find((f) => f.note === targetNote)
   if (exact) return exact
 
-  // Find closest by chromatic distance (min of clockwise/counter-clockwise)
   let best: PadFile | null = null
   let bestDist = Infinity
   for (const f of files) {
     if (!f.note) continue
     const idx = NOTE_NAMES.indexOf(f.note)
     if (idx === -1) continue
-    const dist = Math.min(
-      Math.abs(targetIdx - idx),
-      12 - Math.abs(targetIdx - idx),
-    )
+    const dist = Math.min(Math.abs(targetIdx - idx), 12 - Math.abs(targetIdx - idx))
     if (dist < bestDist) {
       bestDist = dist
       best = f
@@ -120,426 +123,164 @@ export function findClosestNoteFile(files: PadFile[], targetNote: string): PadFi
   return best ?? files[0]
 }
 
-export const createPadSlice: StateCreator<PadSlice> = (set, get) => ({
-  padEnabled: false,
-  padVolume: 60,
-  padKey: null,
-  padChordType: 'major',
-  padPreset: 'warm',
-  padAutoTransition: true,
+const padFileUrl = (fileId: string): string => `/api/settings/pad-files/${fileId}/audio`
 
-  padSynth: null,
-  padFilter: null,
-  padChorus: null,
-  padReverb: null,
-  padDelay: null,
-  padLFO: null,
-  padGainNode: null,
-  padCurrentNotes: [],
-  padFilePlayer: null,
-  padActiveFileId: null,
+export const createPadSlice: StateCreator<RootStore, [], [], PadSlice> = (set, get) => {
+  const engine = new PadEngine()
 
-  initPadFX: () => {
-    // Dispose everything first to avoid orphaned nodes
-    const prev = get()
-    if (prev.padSynth || prev.padFilter || prev.padChorus || prev.padReverb || prev.padDelay || prev.padLFO || prev.padGainNode || prev.padFilePlayer) {
-      prev.padSynth?.dispose()
-      prev.padFilter?.dispose()
-      prev.padChorus?.dispose()
-      prev.padReverb?.dispose()
-      prev.padDelay?.dispose()
-      prev.padLFO?.dispose()
-      prev.padGainNode?.dispose()
-      try { prev.padFilePlayer?.stop() } catch { /* noop */ }
-      prev.padFilePlayer?.dispose()
-      set({ padSynth: null, padFilter: null, padChorus: null, padReverb: null, padDelay: null, padLFO: null, padGainNode: null, padFilePlayer: null, padCurrentNotes: [], padActiveFileId: null })
-    }
+  /** Décibels correspondant au volume de pad courant. */
+  const niveau = (): number => volumeToDb(get().padVolume)
 
-    const padFilter = new Tone.Filter(1200, 'lowpass')
-    const padChorus = new Tone.Chorus(0.3, 3.5, 0.7).start()
-    const padDelay = new Tone.FeedbackDelay('8n', 0.15)
-    padDelay.wet.value = 0.12
-    const padReverb = new Tone.Reverb(8)
-    padReverb.wet.value = 0.6
-    const padGainNode = new Tone.Volume(Tone.gainToDb(get().padVolume / 100)).toDestination()
-
-    // Chain: Synth → Filter → Chorus → FeedbackDelay → Reverb → Volume → Destination
-    padFilter.connect(padChorus)
-    padChorus.connect(padDelay)
-    padDelay.connect(padReverb)
-    padReverb.connect(padGainNode)
-
-    // LFO on filter frequency — slow organic movement (will be configured per preset)
-    const padLFO = new Tone.LFO(0.08, 800, 1200)
-    padLFO.connect(padFilter.frequency)
-    padLFO.start()
-
-    // If settings indicate a pad pack (or legacy file), create a Tone.Player.
-    const state = get() as any
-    const settings = state.settings
-    const padSource: string = settings?.pad_source ?? 'synth'
-    if (padSource !== 'synth') {
-      // Pack mode: find the right file for the current key
-      const padFiles: PadFile[] = state.padFiles ?? []
-      const packFiles = padFiles.filter((f: PadFile) => f.pack_id === padSource)
-
-      if (packFiles.length > 0) {
-        // Determine target note from padKey or song key
-        const songKey = state.currentSongKey
-        const { root: targetNote } = normalizeKey(state.padKey ?? songKey ?? 'C')
-        const bestFile = findClosestNoteFile(packFiles, targetNote)
-
-        if (bestFile) {
-          const audioUrl = `/api/settings/pad-files/${bestFile.id}/audio`
-          const player = new Tone.Player({
-            url: audioUrl,
-            loop: true,
-            autostart: false,
-          }).connect(padGainNode)
-          activePadPlayers.add(player)
-          set({ padFilePlayer: player, padActiveFileId: bestFile.id })
-        }
-      } else {
-        // Legacy: padSource is a single file id (backwards compat)
-        const audioUrl = `/api/settings/pad-files/${padSource}/audio`
-        const player = new Tone.Player({
-          url: audioUrl,
-          loop: true,
-          autostart: false,
-        }).connect(padGainNode)
-        activePadPlayers.add(player)
-        set({ padFilePlayer: player, padActiveFileId: padSource })
-      }
-    }
-
-    set({ padFilter, padChorus, padDelay, padReverb, padLFO, padGainNode })
-  },
-
-  applyPadPreset: (preset: PadPreset) => {
-    const { padFilter, padLFO, padCurrentNotes } = get()
-    if (!padFilter) return
-
-    // Always recreate the synth to ensure a clean oscillator state.
-    // Tone.js PolySynth doesn't reliably switch oscillator types via .set()
-    const oldSynth = get().padSynth
-    if (oldSynth) {
-      try { oldSynth.releaseAll() } catch { /* noop */ }
-      oldSynth.dispose()
-    }
-
-    let oscType: string = 'fatsine'
-    let oscCount = 3
-    let oscSpread = 25
-    let envelope = { attack: 3, decay: 1.5, sustain: 0.85, release: 5 }
-    let filterFreq = 1200
-    let lfoRate = 0.08
-    let lfoMin = 800
-    let lfoMax = 1200
-
-    if (preset === 'warm') {
-      oscType = 'fatsine'; oscCount = 3; oscSpread = 25
-      envelope = { attack: 3, decay: 1.5, sustain: 0.85, release: 5 }
-      filterFreq = 1200
-      lfoRate = 0.08; lfoMin = 800; lfoMax = 1200
-    } else if (preset === 'bright') {
-      oscType = 'fatsawtooth'; oscCount = 3; oscSpread = 15
-      envelope = { attack: 2, decay: 1, sustain: 0.75, release: 4 }
-      filterFreq = 2500
-      lfoRate = 0.12; lfoMin = 1800; lfoMax = 2500
-    } else if (preset === 'strings') {
-      oscType = 'fattriangle'; oscCount = 4; oscSpread = 30
-      envelope = { attack: 3, decay: 1.5, sustain: 0.8, release: 4.5 }
-      filterFreq = 3500
-      lfoRate = 0.06; lfoMin = 2500; lfoMax = 3500
-    }
-
-    const padSynth = new Tone.PolySynth(Tone.Synth, {
-      oscillator: { type: oscType, count: oscCount, spread: oscSpread } as any,
-      envelope,
-    })
-    // Compensate for wider voicings (6 notes vs 4)
-    padSynth.volume.value = -6
-    padSynth.connect(padFilter)
-
-    // Update filter frequency
-    padFilter.frequency.value = filterFreq
-
-    // Update LFO range for this preset
-    if (padLFO) {
-      padLFO.frequency.value = lfoRate
-      padLFO.min = lfoMin
-      padLFO.max = lfoMax
-    }
-
-    set({ padSynth, padPreset: preset, padCurrentNotes: [] })
-
-    // Re-trigger notes that were playing before the preset swap
-    if (padCurrentNotes.length > 0) {
-      padSynth.triggerAttack(padCurrentNotes)
-      set({ padCurrentNotes })
-    }
-  },
-
-  setPadNotes: (newNotes: string[]) => {
-    const { padSynth, padCurrentNotes } = get()
-    if (!padSynth) return
-
-    const toRelease = padCurrentNotes.filter(n => !newNotes.includes(n))
-    const toAttack = newNotes.filter(n => !padCurrentNotes.includes(n))
-
-    if (toRelease.length > 0) padSynth.triggerRelease(toRelease)
-    if (toAttack.length > 0) padSynth.triggerAttack(toAttack)
-
-    set({ padCurrentNotes: newNotes })
-  },
-
-  stopPadAudio: async () => {
+  /** Les fichiers du pack actif, vide en mode synthé. */
+  const fichiersDuPack = (): PadFile[] => {
     const state = get()
-    const { padGainNode, padFilePlayer, padSynth } = state
-
-    // Stop ALL active pad players (including crossfading ones)
-    activePadPlayers.forEach(player => {
-      try {
-        player.loop = false
-        player.stop()
-        player.disconnect()
-        player.dispose()
-      } catch { /* noop */ }
-    })
-    activePadPlayers.clear()
-
-    // Stop ALL active gain nodes
-    activeGainNodes.forEach(gain => {
-      try {
-        gain.disconnect()
-        gain.dispose()
-      } catch { /* noop */ }
-    })
-    activeGainNodes.clear()
-
-    // Disconnect from destination to stop all audio immediately
-    if (padGainNode) {
-      try {
-        padGainNode.disconnect()
-      } catch { /* may not be connected */ }
-    }
-
-    // Stop player and synth
-    if (padFilePlayer) {
-      try {
-        padFilePlayer.loop = false
-        padFilePlayer.stop()
-      } catch { /* may not have been started */ }
-    }
-    padSynth?.releaseAll?.()
-
-    // Dispose everything
-    get().disposePadAudio()
-  },
-
-  disposePadAudio: () => {
-    const { padSynth, padFilter, padChorus, padReverb, padDelay, padLFO, padGainNode, padFilePlayer } = get()
-
-    // Disconnect everything
-    try { padGainNode?.disconnect() } catch { /* noop */ }
-    try { padFilePlayer?.disconnect() } catch { /* noop */ }
-    try { padSynth?.disconnect() } catch { /* noop */ }
-    try { padFilter?.disconnect() } catch { /* noop */ }
-    try { padChorus?.disconnect() } catch { /* noop */ }
-    try { padDelay?.disconnect() } catch { /* noop */ }
-    try { padReverb?.disconnect() } catch { /* noop */ }
-
-    // Stop player
-    if (padFilePlayer) {
-      try {
-        padFilePlayer.loop = false
-        padFilePlayer.stop()
-      } catch { /* noop */ }
-    }
-
-    // Dispose everything
-    padSynth?.dispose()
-    padFilter?.dispose()
-    padChorus?.dispose()
-    padDelay?.dispose()
-    padLFO?.dispose()
-    padReverb?.dispose()
-    padGainNode?.dispose()
-    padFilePlayer?.dispose()
-
-    set({
-      padSynth: null,
-      padFilter: null,
-      padChorus: null,
-      padReverb: null,
-      padDelay: null,
-      padLFO: null,
-      padGainNode: null,
-      padCurrentNotes: [],
-      padFilePlayer: null,
-      padActiveFileId: null,
-    })
-  },
-
-  togglePad: () => {
-    set((state) => {
-      const willEnable = !state.padEnabled
-
-      if (willEnable) {
-        Tone.start().then(async () => {
-          get().initPadFX()
-          const settings = (get() as any).settings
-          const padSource: string = settings?.pad_source ?? 'synth'
-
-          if (padSource === 'synth') {
-            get().applyPadPreset(state.padPreset)
-            const songKey = (state as any).currentSongKey
-            const { root: autoRoot, type: autoType } = normalizeKey(state.padKey ?? songKey ?? 'C')
-            const effectiveChordType = (state.padKey === null && autoType) ? autoType : state.padChordType
-            const notes = getChordNotes(autoRoot, effectiveChordType)
-            if (get().padGainNode) {
-              get().padGainNode!.volume.value = Tone.gainToDb(state.padVolume / 100)
-              get().setPadNotes(notes)
-            }
-          } else {
-            // Pack/file mode: start as soon as this player's buffer is loaded
-            const player = get().padFilePlayer
-            const gainNode = get().padGainNode
-            if (player && gainNode) {
-              gainNode.volume.value = Tone.gainToDb(state.padVolume / 100)
-              try {
-                if (player.loaded) {
-                  player.start(0, 3)
-                } else {
-                  const checkLoaded = setInterval(() => {
-                    if (player.loaded) {
-                      clearInterval(checkLoaded)
-                      try { player.start(0, 3) } catch { /* disposed */ }
-                    }
-                  }, 50)
-                  setTimeout(() => clearInterval(checkLoaded), 10000)
-                }
-              } catch (e) {
-                console.error('Failed to start pad file player', e)
-              }
-            }
-          }
-        })
-      } else {
-        // Disabling
-        const { padGainNode } = get()
-        if (padGainNode) {
-          const fadeOut = (get() as any).settings?.pad_fade_out_speed ?? 2
-          padGainNode.volume.rampTo(-60, fadeOut)
-          setTimeout(() => {
-             get().disposePadAudio()
-          }, fadeOut * 1000 + 500)
-        }
-      }
-
-      return { padEnabled: willEnable }
-    })
-  },
-
-  setPadVolume: (val: number) => {
-    set({ padVolume: val })
-    const { padGainNode } = get()
-    if (padGainNode && get().padEnabled) {
-      padGainNode.volume.value = Tone.gainToDb(val / 100)
-    }
-  },
-
-  setPadKey: (key: string | null) => {
-    set({ padKey: key })
-    const state = get() as any
-    if (!state.padEnabled) return
-
-    const settings = state.settings
-    const padSource: string = settings?.pad_source ?? 'synth'
-
-    if (padSource === 'synth') {
-      const { root: keyToPlay, type: autoType } = normalizeKey(key ?? state.currentSongKey ?? 'C')
-      const effectiveChordType = (key === null && autoType) ? autoType : state.padChordType
-      const notes = getChordNotes(keyToPlay, effectiveChordType)
-      state.setPadNotes(notes)
-    } else {
-      // Pack mode: crossfade to the file matching the new key
-      const padFiles: PadFile[] = state.padFiles ?? []
-      const packFiles = padFiles.filter((f: PadFile) => f.pack_id === padSource)
-      if (packFiles.length === 0) return
-
-      const { root: targetNote } = normalizeKey(key ?? state.currentSongKey ?? 'C')
-      const bestFile = findClosestNoteFile(packFiles, targetNote)
-      if (!bestFile || bestFile.id === state.padActiveFileId) return
-
-      // Crossfade: fade out old player, create new one, fade in
-      const oldPlayer: Tone.Player | null = state.padFilePlayer
-      const gainNode: Tone.Volume | null = state.padGainNode
-      if (!gainNode) return
-
-      const crossfadeDuration = settings?.crossfade_duration ?? 3
-      const currentVolDb = Tone.gainToDb(state.padVolume / 100)
-
-      // Fade out old player
-      if (oldPlayer) {
-        const oldGain = new Tone.Volume(currentVolDb).toDestination()
-        oldPlayer.disconnect()
-        oldPlayer.connect(oldGain)
-        oldGain.volume.rampTo(-60, crossfadeDuration)
-
-        // Track these so they can be stopped during song transitions
-        activePadPlayers.add(oldPlayer)
-        activeGainNodes.add(oldGain)
-
-        setTimeout(() => {
-          try { oldPlayer.stop() } catch { /* noop */ }
-          oldPlayer.dispose()
-          oldGain.dispose()
-          activePadPlayers.delete(oldPlayer)
-          activeGainNodes.delete(oldGain)
-        }, crossfadeDuration * 1000 + 200)
-      }
-
-      // Create new player with fade in
-      const audioUrl = `/api/settings/pad-files/${bestFile.id}/audio`
-      const newPlayer = new Tone.Player({
-        url: audioUrl,
-        loop: true,
-        autostart: false,
-      }).connect(gainNode)
-
-      // Track the new player
-      activePadPlayers.add(newPlayer)
-
-      gainNode.volume.value = -60
-      set({ padFilePlayer: newPlayer, padActiveFileId: bestFile.id })
-
-      Tone.loaded().then(() => {
-        newPlayer.start(0, 3)  // Start at 3 seconds offset
-        gainNode.volume.rampTo(currentVolDb, crossfadeDuration)
-      }).catch(e => console.error('Failed to crossfade pad file', e))
-    }
-  },
-
-  setPadChordType: (type: PadChordType) => {
-    set({ padChordType: type })
-    const state = get() as any
-    if (state.padEnabled) {
-       const keyToPlay = state.padKey ?? state.currentSongKey ?? 'C'
-       const notes = getChordNotes(keyToPlay, type)
-       state.setPadNotes(notes)
-    }
-  },
-
-  setPadPreset: (preset: PadPreset) => {
-    if (get().padEnabled && get().padFilter) {
-      get().applyPadPreset(preset)
-    } else {
-      set({ padPreset: preset })
-    }
-  },
-
-  setPadAutoTransition: (val: boolean) => {
-    set({ padAutoTransition: val })
+    const source = state.settings?.pad_source ?? 'synth'
+    if (source === 'synth') return []
+    const duPack = state.padFiles.filter((f) => f.pack_id === source)
+    // Rétro-compatibilité : `pad_source` a longtemps désigné un fichier unique.
+    if (duPack.length > 0) return duPack
+    const isole = state.padFiles.find((f) => f.id === source)
+    return isole ? [isole] : []
   }
-})
+
+  /** La note visée, en tenant compte du mode auto (padKey === null). */
+  const noteVisee = (): string => {
+    const state = get()
+    return normalizeKey(state.padKey ?? state.currentSongKey ?? 'C').root
+  }
+
+  return {
+    padEnabled: false,
+    padVolume: 60,
+    padKey: null,
+    padChordType: 'major',
+    padPreset: 'warm',
+    padAutoTransition: true,
+    padCurrentNotes: [],
+    padActiveFileId: null,
+
+    padEngine: engine,
+
+    startPad: async (fadeInSeconds) => {
+      const state = get()
+      const fondu = fadeInSeconds ?? state.settings?.pad_fade_in_speed ?? PAD_FADE_IN_SECONDS
+      const cible = niveau()
+
+      await engine.resume()
+      engine.build(fondu > 0 ? SILENCE_DB : cible)
+
+      const source = state.settings?.pad_source ?? 'synth'
+      if (source === 'synth') {
+        engine.applyPreset(state.padPreset)
+        set({ padCurrentNotes: [], padActiveFileId: null })
+
+        const { root, type } = normalizeKey(state.padKey ?? state.currentSongKey ?? 'C')
+        // En mode auto, la tonalité du chant impose aussi le mode majeur/mineur.
+        const accord = state.padKey === null && type ? type : state.padChordType
+        get().setPadNotes(getChordNotes(root, accord))
+      } else {
+        const fichier = findClosestNoteFile(fichiersDuPack(), noteVisee())
+        if (!fichier) {
+          set({ padEnabled: true })
+          return
+        }
+        engine.attachFile(padFileUrl(fichier.id))
+        set({ padActiveFileId: fichier.id, padCurrentNotes: [] })
+        void engine.startFile()
+      }
+
+      if (fondu > 0) engine.rampVolume(cible, fondu)
+      set({ padEnabled: true })
+    },
+
+    stopPad: async () => {
+      engine.stopAll()
+      set({ padEnabled: false, padCurrentNotes: [], padActiveFileId: null })
+    },
+
+    /**
+     * Efface le pad en douceur. `stillValid` est réévalué à l'échéance : si les
+     * stems ont été remis en pause entre-temps, le pad doit rester.
+     */
+    fadeOutPad: (seconds, stillValid) => {
+      if (!engine.hasGraph) return
+      engine.rampVolume(SILENCE_DB, seconds)
+      setTimeout(
+        () => {
+          if (stillValid && !stillValid()) return
+          engine.dispose()
+          set({ padEnabled: false, padCurrentNotes: [], padActiveFileId: null })
+        },
+        seconds * 1000 + DISPOSE_MARGIN_MS,
+      )
+    },
+
+    togglePad: () => {
+      const state = get()
+      if (state.padEnabled) {
+        state.fadeOutPad(state.settings?.pad_fade_out_speed ?? PAD_FADE_OUT_SECONDS)
+        set({ padEnabled: false })
+        return
+      }
+      void get().startPad(0)
+    },
+
+    setPadNotes: (notes) => {
+      if (!engine.setNotes(get().padCurrentNotes, notes)) return
+      set({ padCurrentNotes: notes })
+    },
+
+    setPadVolume: (val) => {
+      set({ padVolume: val })
+      if (get().padEnabled) engine.setVolume(niveau())
+    },
+
+    setPadKey: (key) => {
+      set({ padKey: key })
+      const state = get()
+      if (!state.padEnabled) return
+
+      const source = state.settings?.pad_source ?? 'synth'
+      if (source === 'synth') {
+        const { root, type } = normalizeKey(key ?? state.currentSongKey ?? 'C')
+        const accord = key === null && type ? type : state.padChordType
+        state.setPadNotes(getChordNotes(root, accord))
+        return
+      }
+
+      const fichier = findClosestNoteFile(fichiersDuPack(), noteVisee())
+      if (!fichier || fichier.id === state.padActiveFileId) return
+
+      engine.crossfadeTo(
+        padFileUrl(fichier.id),
+        niveau(),
+        state.settings?.crossfade_duration ?? 3,
+      )
+      set({ padActiveFileId: fichier.id })
+    },
+
+    setPadChordType: (type) => {
+      set({ padChordType: type })
+      const state = get()
+      if (!state.padEnabled) return
+      state.setPadNotes(getChordNotes(state.padKey ?? state.currentSongKey ?? 'C', type))
+    },
+
+    setPadPreset: (preset) => {
+      if (get().padEnabled && engine.hasGraph) {
+        engine.applyPreset(preset, get().padCurrentNotes)
+      }
+      set({ padPreset: preset })
+    },
+
+    setPadAutoTransition: (val) => set({ padAutoTransition: val }),
+
+    /** Recale la nappe sur la tonalité du nouveau chant, en mode auto seulement. */
+    syncPadToSongKey: (key) => {
+      const state = get()
+      if (!state.padEnabled || state.padKey !== null || !key) return
+      const { root, type } = normalizeKey(key)
+      state.setPadNotes(getChordNotes(root, type ?? state.padChordType))
+    },
+  }
+}
