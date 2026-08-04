@@ -14,7 +14,10 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from .config import get_settings
+from .core.backup import snapshot_db
+from .core.data_migration import migrate_legacy_data_dir
 from .core.errors import AsaphError, NotFoundError, ProcessingError, ValidationError
+from .core.reconcile import find_orphans
 from .db.connection import get_db
 from .db.migrator import run_migrations
 from .routes import library, previews, settings as settings_routes, songs, stems
@@ -31,10 +34,30 @@ log = logging.getLogger(__name__)
 async def lifespan(app: FastAPI):
     """Initialisation au démarrage, nettoyage à l'arrêt."""
     settings = get_settings()
+
+    # Migration avant ensure_dirs : déplacer l'ancien asaph/data/ tant que la
+    # nouvelle destination n'a pas encore été créée vide.
+    migrate_legacy_data_dir(settings)
     settings.ensure_dirs()
+    log.info("Données : %s", settings.data_dir)
 
     async with get_db() as db:
         await run_migrations(db)
+
+        # Instantané après migration de schéma : la sauvegarde reflète l'état
+        # réellement servi. Ne doit jamais empêcher le démarrage.
+        try:
+            snapshot_db(settings)
+        except Exception:
+            log.exception("Sauvegarde de la base impossible")
+
+        orphans = await find_orphans(db, settings)
+        if orphans:
+            log.warning(
+                "%d dossier(s) de stems sans entrée en base : %s. "
+                "Récupération via POST /api/library/orphans/{song_id}/recover",
+                len(orphans), ", ".join(orphans),
+            )
 
     log.info("Asaph démarre sur %s:%d", settings.host, settings.port)
     yield

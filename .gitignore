@@ -57,3 +57,9 @@ models/
 *.db
 *.sqlite
 *.sqlite3
+
+# Données utilisateur — ancien emplacement, à l'intérieur du paquet.
+# Elles vivent désormais dans data_dir (hors du dépôt, cf. asaph/config.py).
+# Ce chemin ne doit plus jamais réapparaître dans le suivi git : c'était la
+# cause de la perte de bibliothèque (git ne le suivait pas mais le nettoyait).
+asaph/data/

@@ -48,6 +48,46 @@ def extract_audio(
         raise TranscodeError(f"ffmpeg error: {stderr_str[:500]}")
 
 
+def mixdown_stems(song_dir: Path, stem_names: list[str], output_wav: Path) -> Path:
+    """Reconstruit le mix original en sommant les stems d'un chant.
+
+    La séparation est additive : la somme des stems reconstitue le mix de départ.
+    `amix` avec `normalize=0` fait cette somme exacte (sans le `normalize=1` par
+    défaut, qui diviserait par le nombre d'entrées et écraserait le niveau).
+
+    Sert à régénérer un `original.wav` perdu, requis par l'analyse audio.
+
+    Raises:
+        StemNotFoundError: si aucun stem n'est présent.
+        TranscodeError: si ffmpeg échoue.
+    """
+    sources = [song_dir / f"{name}.ogg" for name in stem_names]
+    sources = [p for p in sources if p.exists()]
+    if not sources:
+        raise StemNotFoundError(song_dir.name, ",".join(stem_names))
+
+    settings = get_settings()
+    cmd: list[str] = ["ffmpeg", "-y", "-loglevel", "error"]
+    for path in sources:
+        cmd.extend(["-i", str(path)])
+    cmd.extend([
+        "-filter_complex", f"amix=inputs={len(sources)}:normalize=0",
+        "-acodec", "pcm_f32le",
+        "-ar", str(settings.stem_sample_rate),
+        "-ac", "2",
+        str(output_wav),
+    ])
+
+    log.info("Mixdown de %d stems : %s", len(sources), song_dir.name)
+    result = subprocess.run(cmd, capture_output=True, text=True)
+    if result.returncode != 0:
+        output_wav.unlink(missing_ok=True)
+        stderr_str = str(result.stderr) if result.stderr else "Unknown error"
+        raise TranscodeError(f"ffmpeg mixdown error: {stderr_str[:500]}")
+
+    return output_wav
+
+
 def ensure_ogg(song_dir: Path, stem_name: str) -> Path:
     """Retourne le chemin du fichier OGG, en le transcodant depuis le WAV si nécessaire.
 

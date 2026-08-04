@@ -8,6 +8,7 @@ from fastapi.responses import StreamingResponse
 
 from ..core.errors import InvalidFileError
 from ..core.file_validator import validate_zip_file
+from ..core.reconcile import find_orphans, recover_orphan
 from ..db.connection import db_dependency
 from ..services.export_service import export_library_zip, export_song_zip, import_library_zip
 
@@ -51,3 +52,20 @@ async def import_library(
     content = await file.read()
     imported = await import_library_zip(content, db)
     return {"imported": len(imported), "songs": imported}
+
+
+@router.get("/library/orphans")
+async def list_orphans(db: aiosqlite.Connection = Depends(db_dependency)):
+    """Liste les dossiers de stems présents sur disque mais absents de la base."""
+    orphans = await find_orphans(db)
+    return {"count": len(orphans), "orphans": orphans}
+
+
+@router.post("/library/orphans/{song_id}/recover")
+async def recover_orphan_song(
+    song_id: str,
+    db: aiosqlite.Connection = Depends(db_dependency),
+):
+    """Réintègre un dossier de stems orphelin (analyse audio incluse, lent)."""
+    song = await recover_orphan(song_id, db)
+    return song

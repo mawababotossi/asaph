@@ -54,10 +54,40 @@ if [ ! -f "$PROJECT_ROOT/pyproject.toml" ]; then
     exit 1
 fi
 
+# Résoudre l'interpréteur Python : venv déjà activé, sinon .venv du projet.
+# On n'utilise jamais le python nu du système : il n'a pas les dépendances.
+if [ -n "$VIRTUAL_ENV" ] && [ -x "$VIRTUAL_ENV/bin/python" ]; then
+    PYTHON="$VIRTUAL_ENV/bin/python"
+elif [ -x "$PROJECT_ROOT/.venv/bin/python" ]; then
+    PYTHON="$PROJECT_ROOT/.venv/bin/python"
+else
+    echo -e "${RED}❌ Erreur: aucun environnement virtuel trouvé${NC}"
+    echo -e "${YELLOW}   Attendu: $PROJECT_ROOT/.venv/bin/python${NC}"
+    echo -e "${YELLOW}   Créez-le avec:${NC}"
+    echo -e "     uv venv --python 3.12"
+    echo -e "     uv pip install -e \".[dev]\""
+    exit 1
+fi
+
+if ! "$PYTHON" -c "import asaph" 2>/dev/null; then
+    echo -e "${RED}❌ Erreur: le paquet 'asaph' n'est pas installé dans $PYTHON${NC}"
+    echo -e "${YELLOW}   Installez-le avec: uv pip install -e \".[dev]\"${NC}"
+    exit 1
+fi
+
+# Figer l'emplacement des données. Sans ça, il dépend de XDG_DATA_HOME — que
+# certains environnements confinés (snap VS Code, Flatpak) réécrivent vers leur
+# bac à sable : la bibliothèque changerait d'emplacement selon la façon de lancer
+# l'app. On se base sur $HOME, qui reste correct dans ces environnements.
+export ASAPH_DATA_DIR="${ASAPH_DATA_DIR:-$HOME/.local/share/asaph}"
+
+echo -e "${BLUE}🐍 Python: $PYTHON ($("$PYTHON" --version 2>&1))${NC}"
+echo -e "${BLUE}💾 Données: $ASAPH_DATA_DIR${NC}\n"
+
 # Démarrer le backend avec reload
 echo -e "${BLUE}🚀 Démarrage du backend FastAPI (hot-reload activé)...${NC}"
 cd "$PROJECT_ROOT"
-uvicorn asaph.server:app --reload --host 0.0.0.0 --port $BACKEND_PORT > /tmp/asaph-backend-dev.log 2>&1 &
+"$PYTHON" -m uvicorn asaph.server:app --reload --host 0.0.0.0 --port $BACKEND_PORT > /tmp/asaph-backend-dev.log 2>&1 &
 BACKEND_PID=$!
 echo -e "${BLUE}   Backend démarré (PID: $BACKEND_PID)${NC}"
 echo -e "${BLUE}   URL: http://localhost:$BACKEND_PORT${NC}"

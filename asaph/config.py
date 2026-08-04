@@ -2,11 +2,35 @@
 
 from __future__ import annotations
 
+import os
+import sys
 from functools import lru_cache
 from pathlib import Path
 
 from pydantic import Field
 from pydantic_settings import BaseSettings
+
+
+def default_data_dir() -> Path:
+    """Répertoire des données utilisateur, en dehors de l'arborescence du code.
+
+    Le code est versionné et peut être effacé par git (changement de branche,
+    ``git clean``, suppression d'un worktree) ; les données de l'utilisateur ne
+    doivent jamais partager ce sort. On suit donc les conventions de chaque OS.
+
+    Surchargeable par la variable d'environnement ``ASAPH_DATA_DIR``.
+    """
+    if sys.platform == "win32":
+        appdata = os.environ.get("APPDATA")
+        root = Path(appdata) if appdata else Path.home() / "AppData" / "Roaming"
+        return root / "Asaph"
+
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Application Support" / "Asaph"
+
+    xdg = os.environ.get("XDG_DATA_HOME")
+    root = Path(xdg) if xdg else Path.home() / ".local" / "share"
+    return root / "asaph"
 
 
 class Settings(BaseSettings):
@@ -15,11 +39,10 @@ class Settings(BaseSettings):
     model_config = {"env_prefix": "ASAPH_"}
 
     # -- Chemins ---------------------------------------------------------------
+    # base_dir : le code (versionné). data_dir : les données (jamais versionnées).
+    # Les deux sont indépendants, précisément pour qu'effacer l'un n'efface pas l'autre.
     base_dir: Path = Field(default_factory=lambda: Path(__file__).resolve().parent)
-
-    @property
-    def data_dir(self) -> Path:
-        return self.base_dir / "data"
+    data_dir: Path = Field(default_factory=default_data_dir)
 
     @property
     def stems_dir(self) -> Path:
@@ -34,12 +57,24 @@ class Settings(BaseSettings):
         return self.data_dir / "pad_files"
 
     @property
+    def backups_dir(self) -> Path:
+        return self.data_dir / "backups"
+
+    @property
     def db_path(self) -> Path:
         return self.data_dir / "asaph.db"
 
     @property
     def web_dir(self) -> Path:
         return self.base_dir / "web"
+
+    @property
+    def legacy_data_dir(self) -> Path:
+        """Ancien emplacement des données, à l'intérieur du paquet.
+
+        Conservé pour la migration automatique au démarrage.
+        """
+        return self.base_dir / "data"
 
     # -- Séparation de stems ---------------------------------------------------
     stem_model: str = "bs_roformer"
@@ -61,6 +96,7 @@ class Settings(BaseSettings):
         self.stems_dir.mkdir(parents=True, exist_ok=True)
         self.previews_dir.mkdir(parents=True, exist_ok=True)
         self.pad_files_dir.mkdir(parents=True, exist_ok=True)
+        self.backups_dir.mkdir(parents=True, exist_ok=True)
 
 
 @lru_cache(maxsize=1)
@@ -86,5 +122,7 @@ STEM_FORMAT = _s.stem_format
 HOST = _s.host
 PORT = _s.port
 
-# Création des répertoires au démarrage (rétro-compatible)
-_s.ensure_dirs()
+# Note : la création des répertoires n'est volontairement PAS faite ici.
+# data_dir pointe désormais vers le répertoire personnel de l'utilisateur ;
+# un simple `import asaph.config` ne doit pas y écrire. C'est le lifespan du
+# serveur qui appelle ensure_dirs() explicitement.
