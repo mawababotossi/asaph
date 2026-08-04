@@ -327,13 +327,17 @@ async def test_redetect_sections_success(
 
 
 @pytest.mark.unit
-async def test_redetect_sections_missing_file(
+async def test_redetect_sections_missing_stems(
     song_repo: SongRepository,
     tmp_path: Path,
     settings_override,
     monkeypatch,
 ):
-    """❌ Erreur si original.wav introuvable."""
+    """❌ Erreur si le dossier de stems est absent.
+
+    L'absence d'original.wav n'est plus une erreur : il est reconstruit par
+    somme des stems. Sans stems, en revanche, rien n'est reconstructible.
+    """
     song = Song(title="Test")
     await song_repo.create(song)
 
@@ -343,9 +347,9 @@ async def test_redetect_sections_missing_file(
     # Mock get_settings
     monkeypatch.setattr("asaph.services.song_service.get_settings", lambda: settings_override)
 
-    # Pas de original.wav créé
+    # Ni stems, ni original.wav
 
-    with pytest.raises(SeparationError, match="original.wav introuvable"):
+    with pytest.raises(SeparationError, match="Stems introuvables"):
         await redetect_sections(song.id)
 
 

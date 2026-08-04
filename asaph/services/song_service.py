@@ -21,6 +21,7 @@ from ..repositories.job_repo import JobRepository
 from ..repositories.song_repo import SongRepository
 from ..audio_analyzer import analyze, detect_sections
 from ..stem_separator import separate
+from .transcode import ORIGINAL_WAV, original_audio
 
 log = logging.getLogger(__name__)
 
@@ -60,7 +61,7 @@ async def process_song(
 
             # -- Analyse --
             await song_repo.update_status(song_id, SongStatus.analyzing)
-            original_wav = output_dir / "original.wav"
+            original_wav = output_dir / ORIGINAL_WAV
             metadata = await loop.run_in_executor(None, lambda: analyze(original_wav))
 
             # -- Détection des sections --
@@ -68,6 +69,10 @@ async def process_song(
                 None, lambda: detect_sections(original_wav)
             )
             sections = [SongSection(**s) for s in sections_raw]
+
+            # L'original a servi à l'analyse ; on ne le garde pas (~130 Mo par
+            # chant). Il se reconstruit par somme des stems quand on en a besoin.
+            original_wav.unlink(missing_ok=True)
 
             # -- Finalisation --
             await song_repo.update_status(song_id, SongStatus.ready)
@@ -162,22 +167,31 @@ async def _update_job_progress(job_id: str, progress: float) -> None:
 
 
 async def redetect_sections(song_id: str) -> list[SongSection]:
-    """Relance la détection automatique des sections."""
+    """Relance la détection automatique des sections.
+
+    `original.wav` n'est plus conservé sur disque (~130 Mo par chant) : il est
+    reconstruit par somme des stems le temps de l'analyse, puis supprimé.
+    """
     settings = get_settings()
-    original_wav = settings.stems_dir / song_id / "original.wav"
-    
-    if not original_wav.exists():
-        raise SeparationError("Fichier original.wav introuvable")
+
+    async with get_db() as db:
+        song = await SongRepository(db).get_by_id(song_id)
+
+    stem_dir = settings.stems_dir / song_id
+    stems = song.stems or list(settings.stem_names)
+    if not stem_dir.is_dir():
+        raise SeparationError(f"Stems introuvables pour le chant {song_id}")
 
     loop = asyncio.get_event_loop()
-    sections_raw = await loop.run_in_executor(
-        None, lambda: detect_sections(original_wav)
-    )
+
+    def _detect() -> list[dict]:
+        with original_audio(stem_dir, stems) as original:
+            return detect_sections(original)
+
+    sections_raw = await loop.run_in_executor(None, _detect)
     sections = [SongSection(**s) for s in sections_raw]
 
     async with get_db() as db:
-        song_repo = SongRepository(db)
-        await song_repo.get_by_id(song_id)
-        await song_repo.update_sections(song_id, sections)
-        
+        await SongRepository(db).update_sections(song_id, sections)
+
     return sections

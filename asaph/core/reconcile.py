@@ -24,12 +24,10 @@ from ..audio_analyzer import analyze, detect_sections
 from ..config import Settings, get_settings
 from ..models import Song, SongSection, SongStatus
 from ..repositories.song_repo import SongRepository
-from ..services.transcode import mixdown_stems
+from ..services.transcode import original_audio
 from .errors import NotFoundError
 
 log = logging.getLogger(__name__)
-
-ORIGINAL_WAV = "original.wav"
 
 
 class OrphanNotFoundError(NotFoundError):
@@ -75,8 +73,9 @@ async def recover_orphan(
 ) -> Song:
     """Recrée la ligne d'un dossier de stems orphelin.
 
-    Reconstruit `original.wav` s'il manque, relance l'analyse (BPM, tonalité,
-    durée, sections) puis insère le chant avec le statut `ready`.
+    Reconstruit temporairement `original.wav` par somme des stems, relance
+    l'analyse (BPM, tonalité, durée, sections) puis insère le chant avec le
+    statut `ready`. Le fichier reconstruit n'est pas conservé.
 
     L'analyse est lourde (plusieurs dizaines de secondes) : elle tourne dans un
     exécuteur pour ne pas bloquer la boucle d'événements.
@@ -99,15 +98,13 @@ async def recover_orphan(
         raise OrphanNotFoundError(song_id)
 
     loop = asyncio.get_event_loop()
-    original = stem_dir / ORIGINAL_WAV
 
-    if not original.exists():
-        await loop.run_in_executor(
-            None, lambda: mixdown_stems(stem_dir, stems, original)
-        )
+    def _analyse() -> tuple[dict, list[dict]]:
+        # Un seul mixdown pour les deux analyses, supprimé ensuite.
+        with original_audio(stem_dir, stems) as original:
+            return analyze(original), detect_sections(original)
 
-    metadata = await loop.run_in_executor(None, lambda: analyze(original))
-    sections_raw = await loop.run_in_executor(None, lambda: detect_sections(original))
+    metadata, sections_raw = await loop.run_in_executor(None, _analyse)
 
     song = Song(
         id=song_id,

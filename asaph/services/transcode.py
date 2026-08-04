@@ -8,12 +8,16 @@ from __future__ import annotations
 
 import logging
 import subprocess
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 from ..config import get_settings
 from ..core.errors import StemNotFoundError, TranscodeError
 
 log = logging.getLogger(__name__)
+
+ORIGINAL_WAV = "original.wav"
 
 
 def extract_audio(
@@ -86,6 +90,31 @@ def mixdown_stems(song_dir: Path, stem_names: list[str], output_wav: Path) -> Pa
         raise TranscodeError(f"ffmpeg mixdown error: {stderr_str[:500]}")
 
     return output_wav
+
+
+@contextmanager
+def original_audio(song_dir: Path, stem_names: list[str]) -> Iterator[Path]:
+    """Fournit un `original.wav` exploitable, reconstruit à la volée s'il manque.
+
+    Un `original.wav` pèse ~130 Mo par chant pour un usage strictement ponctuel
+    (analyse BPM / tonalité / sections). On ne le conserve donc pas : s'il a
+    fallu le reconstruire, il est supprimé en sortie de bloc. S'il était déjà
+    présent, on n'y touche pas — c'est l'appelant qui en a la charge.
+
+    Raises:
+        StemNotFoundError: si aucun stem ne permet la reconstruction.
+        TranscodeError: si le mixdown échoue.
+    """
+    original = song_dir / ORIGINAL_WAV
+    rebuilt = not original.exists()
+
+    if rebuilt:
+        mixdown_stems(song_dir, stem_names, original)
+    try:
+        yield original
+    finally:
+        if rebuilt:
+            original.unlink(missing_ok=True)
 
 
 def ensure_ogg(song_dir: Path, stem_name: str) -> Path:

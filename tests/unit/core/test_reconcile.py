@@ -69,7 +69,8 @@ def fake_analysis(monkeypatch):
             {"id": "s2", "label": "Verse 1", "start": 12.0, "end": 60.0},
         ]
 
-    monkeypatch.setattr("asaph.core.reconcile.mixdown_stems", fake_mixdown)
+    # `original_audio` appelle mixdown_stems dans son propre module.
+    monkeypatch.setattr("asaph.services.transcode.mixdown_stems", fake_mixdown)
     monkeypatch.setattr("asaph.core.reconcile.analyze", fake_analyze)
     monkeypatch.setattr("asaph.core.reconcile.detect_sections", fake_detect_sections)
     return calls
@@ -147,19 +148,32 @@ class TestRecoverOrphan:
         assert stored.bpm == 120.0
         assert stored.status is SongStatus.ready
 
-    async def test_rebuilds_missing_original_wav(
+    async def test_rebuilds_original_wav_without_keeping_it(
         self, db: aiosqlite.Connection, settings: Settings, fake_analysis
     ) -> None:
+        """~130 Mo par chant : reconstruit pour l'analyse, puis supprimé."""
         directory = make_stem_dir(settings, "abc123")
 
         await recover_orphan("abc123", db, settings)
 
         assert fake_analysis["mixdown"] == 1
-        assert (directory / "original.wav").exists()
+        assert not (directory / "original.wav").exists()
 
-    async def test_reuses_existing_original_wav(
+    async def test_single_mixdown_for_both_analyses(
         self, db: aiosqlite.Connection, settings: Settings, fake_analysis
     ) -> None:
+        make_stem_dir(settings, "abc123")
+
+        await recover_orphan("abc123", db, settings)
+
+        assert fake_analysis["analyze"] == 1
+        assert fake_analysis["sections"] == 1
+        assert fake_analysis["mixdown"] == 1
+
+    async def test_reuses_and_preserves_existing_original_wav(
+        self, db: aiosqlite.Connection, settings: Settings, fake_analysis
+    ) -> None:
+        """Un original.wav déjà présent appartient à l'appelant : on n'y touche pas."""
         directory = make_stem_dir(settings, "abc123")
         (directory / "original.wav").write_bytes(b"deja la")
 
