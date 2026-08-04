@@ -468,3 +468,74 @@ async def test_update_metadata_no_changes(song_repo: SongRepository):
 
     retrieved = await song_repo.get_by_id(song.id)
     assert retrieved.bpm == 120.0  # Inchangé
+
+
+# =============================================================================
+# update_details() — renommage
+# =============================================================================
+
+
+@pytest.mark.unit
+async def test_update_details_title_and_artist(song_repo: SongRepository):
+    """✅ Renomme titre et artiste en une fois."""
+    song = create_test_song(title="Chant récupéré abc123", artist="")
+    await song_repo.create(song)
+
+    await song_repo.update_details(song.id, title="Grand Dieu", artist="ICC")
+
+    retrieved = await song_repo.get_by_id(song.id)
+    assert retrieved.title == "Grand Dieu"
+    assert retrieved.artist == "ICC"
+
+
+@pytest.mark.unit
+async def test_update_details_title_only_leaves_artist(song_repo: SongRepository):
+    """✅ Ne toucher qu'au titre laisse l'artiste intact."""
+    song = create_test_song(title="Ancien", artist="Artiste connu")
+    await song_repo.create(song)
+
+    await song_repo.update_details(song.id, title="Nouveau")
+
+    retrieved = await song_repo.get_by_id(song.id)
+    assert retrieved.title == "Nouveau"
+    assert retrieved.artist == "Artiste connu"
+
+
+@pytest.mark.unit
+async def test_update_details_accepts_empty_artist(song_repo: SongRepository):
+    """✅ Artiste vide est légitime (auteur inconnu), et se distingue de None."""
+    song = create_test_song(artist="À effacer")
+    await song_repo.create(song)
+
+    await song_repo.update_details(song.id, artist="")
+
+    retrieved = await song_repo.get_by_id(song.id)
+    assert retrieved.artist == ""
+
+
+@pytest.mark.unit
+async def test_update_details_no_changes(song_repo: SongRepository):
+    """✅ Appel sans paramètre ne modifie rien."""
+    song = create_test_song(title="Intact", artist="Intact aussi")
+    await song_repo.create(song)
+
+    await song_repo.update_details(song.id)
+
+    retrieved = await song_repo.get_by_id(song.id)
+    assert retrieved.title == "Intact"
+    assert retrieved.artist == "Intact aussi"
+
+
+@pytest.mark.unit
+async def test_update_details_preserves_other_fields(song_repo: SongRepository):
+    """✅ Le renommage ne touche pas aux métadonnées audio."""
+    song = create_test_song(bpm=117.5, key="C#m", duration=344.9)
+    await song_repo.create(song)
+
+    await song_repo.update_details(song.id, title="Renommé")
+
+    retrieved = await song_repo.get_by_id(song.id)
+    assert retrieved.bpm == 117.5
+    assert retrieved.key == "C#m"
+    assert retrieved.duration == 344.9
+    assert len(retrieved.stems) == 4

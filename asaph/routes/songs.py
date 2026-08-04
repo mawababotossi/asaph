@@ -9,9 +9,10 @@ from pathlib import Path
 
 import aiosqlite
 from fastapi import APIRouter, Depends, File, Form, UploadFile
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, field_validator
 
 from ..core.background_tasks import create_safe_task
+from ..core.errors import ValidationError
 from ..core.file_validator import validate_media_file
 from ..db.connection import db_dependency
 from ..models import BandCue, CueType, Song, SeparationJob, SongSection
@@ -23,6 +24,23 @@ router = APIRouter(prefix="/api", tags=["songs"])
 
 
 # --- DTOs --------------------------------------------------------------------
+
+class SongUpdate(BaseModel):
+    """Champs éditables d'un chant.
+
+    Les deux sont optionnels : on ne modifie que ce qui est fourni. Le titre et
+    l'artiste ne sont déduits d'aucun fichier — ils n'existent qu'en base, et
+    sont donc les seules métadonnées qu'une perte de base rend irrécupérables.
+    """
+
+    title: str | None = Field(default=None, max_length=200)
+    artist: str | None = Field(default=None, max_length=200)
+
+    @field_validator("title", "artist")
+    @classmethod
+    def _strip(cls, value: str | None) -> str | None:
+        return value.strip() if value is not None else None
+
 
 class FadeUpdate(BaseModel):
     fade_in: float = 0.0
@@ -123,6 +141,25 @@ async def get_song_detail(
 ):
     """Détails d'un chant."""
     repo = SongRepository(db)
+    song = await repo.get_by_id(song_id)
+    return song.model_dump()
+
+
+@router.put("/songs/{song_id}")
+async def update_song(
+    song_id: str,
+    body: SongUpdate,
+    db: aiosqlite.Connection = Depends(db_dependency),
+):
+    """Renomme un chant (titre et/ou artiste)."""
+    if body.title is None and body.artist is None:
+        raise ValidationError("Fournir au moins un champ : title ou artist")
+    if body.title is not None and not body.title:
+        raise ValidationError("Le titre ne peut pas être vide")
+
+    repo = SongRepository(db)
+    await repo.get_by_id(song_id)  # vérifie existence (404 sinon)
+    await repo.update_details(song_id, title=body.title, artist=body.artist)
     song = await repo.get_by_id(song_id)
     return song.model_dump()
 

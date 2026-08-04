@@ -122,6 +122,37 @@ class SongRepository:
         )
         await self._db.commit()
 
+    async def update_details(
+        self,
+        song_id: str,
+        *,
+        title: str | None = None,
+        artist: str | None = None,
+    ) -> None:
+        """Met à jour les champs éditables par l'utilisateur (titre, artiste).
+
+        Seuls les champs non-None sont modifiés : passer uniquement `title`
+        laisse `artist` intact.
+        """
+        sets: list[str] = []
+        values: list[object] = []
+
+        if title is not None:
+            sets.append("title = ?")
+            values.append(title)
+        if artist is not None:
+            sets.append("artist = ?")
+            values.append(artist)
+
+        if not sets:
+            return
+
+        values.append(song_id)
+        await self._db.execute(
+            f"UPDATE songs SET {', '.join(sets)} WHERE id = ?", values
+        )
+        await self._db.commit()
+
     async def update_mixer_state(self, song_id: str, mixer_state: dict | None) -> None:
         await self._db.execute(
             "UPDATE songs SET mixer_state = ? WHERE id = ?",
