@@ -88,7 +88,9 @@
   }
 
   /* Button text, tiny labels */
-  .text-[10px] {
+  /* Crochets échappés : sans cela, `[10px]` est lu comme un sélecteur
+     d'attribut et le minificateur CSS rejette la règle. */
+  .text-\[10px\] {
     font-size: 10px;
     font-weight: 500;
     line-height: 1.00;

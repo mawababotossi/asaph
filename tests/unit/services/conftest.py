@@ -8,10 +8,12 @@ Fournit des mocks pour les opérations I/O lourdes :
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Callable
 from unittest.mock import Mock
 
+import aiosqlite
 import pytest
 
 
@@ -54,6 +56,11 @@ def mock_stem_separator(monkeypatch):
 
         return stems
 
+    # Le point de définition suffit : depuis le Lot 1, `song_service` importe
+    # `separate` dans le corps de `process_song`, donc au moment de l'appel.
+    # C'est l'attribut du module qui est résolu à cet instant, et non une
+    # référence figée à l'import. Importer `asaph.stem_separator` ici ne coûte
+    # rien : le module ne charge plus `torch`.
     monkeypatch.setattr("asaph.stem_separator.separate", fake_separate)
     return fake_separate
 
@@ -106,6 +113,8 @@ def mock_audio_analyzer(monkeypatch):
             },
         ]
 
+    # Même raison que pour `mock_stem_separator` : les consommateurs importent
+    # ces fonctions au moment de l'appel, le point de définition suffit donc.
     monkeypatch.setattr("asaph.audio_analyzer.analyze", fake_analyze)
     monkeypatch.setattr("asaph.audio_analyzer.detect_sections", fake_detect_sections)
 
@@ -178,3 +187,27 @@ def mock_settings_in_services(settings_override, monkeypatch):
     """
     monkeypatch.setattr("asaph.services.song_service.get_settings", lambda: settings_override)
     return settings_override
+
+
+@pytest.fixture(autouse=True)
+def db_in_services(db_connection: aiosqlite.Connection, monkeypatch) -> aiosqlite.Connection:
+    """Branche `song_service.get_db()` sur la base in-memory du test.
+
+    `process_song` gère son propre cycle de vie DB : il appelle `get_db()`, qui
+    ouvre la base *sur disque* désignée par la configuration. Les assertions,
+    elles, interrogent le repository branché sur une base in-memory — deux
+    bases différentes, donc des tests qui ne voyaient jamais les écritures du
+    service. C'est ce qui les faisait échouer sur « statut resté à importing ».
+
+    Ce couplage est une vraie limite de conception : le Lot 6 (worker) devra
+    faire remonter la connexion en paramètre plutôt que de la fabriquer.
+    """
+
+    @asynccontextmanager
+    async def _get_db():
+        # Surtout ne pas fermer la connexion : elle appartient à la fixture,
+        # et un `:memory:` fermé perd toutes ses données.
+        yield db_connection
+
+    monkeypatch.setattr("asaph.services.song_service.get_db", _get_db)
+    return db_connection
