@@ -1,4 +1,4 @@
-import type { Song, ImportJob, ImportResult, FadeUpdate, MixerState, SongSection, BandCue, BeatGridData, PadFile, PadPack, EngineStatus, EngineInstallEvent, PreflightServeur, RemotePairing } from '../types';
+import type { Song, ImportJob, ImportResult, FadeUpdate, MixerState, SongSection, BandCue, BeatGridData, ImportLibraryResult, PadFile, PadPack, EngineStatus, EngineInstallEvent, PreflightServeur, RemotePairing } from '../types';
 import { FileEcriture, estUnePanneReseau } from './fileEcriture';
 import type { Ecriture } from './fileEcriture';
 
@@ -239,10 +239,10 @@ class ApiClient {
     return response.blob();
   }
 
-  async importLibraryZip(file: File): Promise<{ imported: number; songs: any[] }> {
+  async importLibraryZip(file: File): Promise<ImportLibraryResult> {
     const formData = new FormData();
     formData.append('file', file);
-    return this.fetch<{ imported: number; songs: any[] }>('/library/import', {
+    return this.fetch<ImportLibraryResult>('/library/import', {
       method: 'POST',
       body: formData,
     });

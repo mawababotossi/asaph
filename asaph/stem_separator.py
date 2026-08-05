@@ -16,10 +16,11 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable
 
-from . import config
+from .config import get_settings
+from .services.transcode import extract_audio
 
 log = logging.getLogger(__name__)
 
@@ -34,30 +35,6 @@ def _pick_device() -> str:
     import torch
 
     return "cuda" if torch.cuda.is_available() else "cpu"
-
-
-def _extract_audio(input_path: Path, output_wav: Path, start_time: float | None = None, duration: float | None = None) -> None:
-    """Extrait l'audio d'un fichier (video ou audio) vers WAV 32-bit float 44.1kHz."""
-    cmd = ["ffmpeg", "-y"]
-    
-    if start_time is not None:
-        cmd.extend(["-ss", str(start_time)])
-    if duration is not None:
-        cmd.extend(["-t", str(duration)])
-        
-    cmd.extend([
-        "-i", str(input_path),
-        "-vn",                          # pas de video
-        "-acodec", "pcm_f32le",         # WAV 32-bit float pour precision maximale
-        "-ar", str(config.STEM_SAMPLE_RATE),
-        "-ac", "2",                     # stereo
-        str(output_wav),
-    ])
-    log.info("Extraction audio : %s", " ".join(cmd))
-    result = subprocess.run(cmd, capture_output=True, text=True)
-    if result.returncode != 0:
-        stderr_str = str(result.stderr) if result.stderr else "Unknown error"
-        raise RuntimeError(f"ffmpeg error: {stderr_str[:500]}")
 
 
 def separate(
@@ -76,7 +53,7 @@ def separate(
     Args:
         input_path: chemin vers le fichier source (MP3, WAV, MP4, etc.)
         output_dir: repertoire de sortie pour les stems WAV
-        model_name: nom du modele demucs (defaut: config.STEM_MODEL)
+        model_name: nom du modele demucs (defaut: `settings.stem_model`)
         shifts: nombre de décalages aléatoires pour demucs (améliore la qualité)
         overlap: chevauchement des segments (défaut 0.25)
         start_time: début du segment à traiter (secondes)
@@ -113,7 +90,8 @@ def separate(
             should_stop=should_stop,
         )
 
-    model_name = model_name or config.STEM_MODEL
+    settings = get_settings()
+    model_name = model_name or settings.stem_model
     output_dir.mkdir(parents=True, exist_ok=True)
 
     # -- Etape 1 : extraction audio vers WAV temporaire ----------------------
@@ -125,7 +103,7 @@ def separate(
         source_wav = tmp_path / "source.wav"
 
         # Convertir en WAV (fonctionne pour audio ET video)
-        _extract_audio(input_path, source_wav, start_time=start_time, duration=duration)
+        extract_audio(input_path, source_wav, start_time=start_time, duration=duration)
 
         if on_progress:
             on_progress(0.10)
@@ -160,7 +138,7 @@ def separate(
                 output_dir=str(roformer_out),
                 output_format="WAV",
             )
-            sep.load_model(config.BS_ROFORMER_CHECKPOINT)
+            sep.load_model(settings.bs_roformer_checkpoint)
             output_files = sep.separate(str(source_wav))
             log.info("BS-RoFormer output files: %s", output_files)
 
@@ -203,12 +181,12 @@ def separate(
             log.info("Demucs cmd (Passe 2) : %s", " ".join(cmd))
             
             env["TORCHAUDIO_USE_BACKEND_DISPATCHER"] = "1"
-            result = subprocess.run(cmd, capture_output=True, text=True, env=env)
+            result = subprocess.run(cmd, capture_output=True, text=True, env=env, check=False)
             
             if result.returncode != 0 and device == "cuda":
                 log.warning("Demucs GPU a echoue. Fallback CPU...")
                 cmd[cmd.index("cuda")] = "cpu"
-                result = subprocess.run(cmd, capture_output=True, text=True, env=env)
+                result = subprocess.run(cmd, capture_output=True, text=True, env=env, check=False)
                 
             if result.returncode != 0:
                 err_msg = result.stderr[-1000:]
@@ -221,7 +199,7 @@ def separate(
             # Extraire les stems de Demucs (sauf 'vocals')
             stems_source_dir = demucs_out / "htdemucs_6s" / instrumental_file.stem
             
-            for stem_name in config.STEM_NAMES:
+            for stem_name in settings.stem_names:
                 if stem_name == "vocals":
                     continue # Deja obtenu avec Roformer
                     
@@ -252,12 +230,12 @@ def separate(
                 on_progress(0.15)
     
             env["TORCHAUDIO_USE_BACKEND_DISPATCHER"] = "1"
-            result = subprocess.run(cmd, capture_output=True, text=True, env=env)
+            result = subprocess.run(cmd, capture_output=True, text=True, env=env, check=False)
             
             if result.returncode != 0 and device == "cuda":
                 log.warning("Demucs GPU (CUDA) a echoue. Fallback sur CPU...")
                 cmd[cmd.index("cuda")] = "cpu"
-                result = subprocess.run(cmd, capture_output=True, text=True, env=env)
+                result = subprocess.run(cmd, capture_output=True, text=True, env=env, check=False)
     
             if result.returncode != 0:
                 err_msg = result.stderr[-1000:]
@@ -274,7 +252,7 @@ def separate(
                 else:
                     raise RuntimeError(f"Stems introuvables. Contenu : {list(demucs_out.rglob('*'))}")
     
-            for stem_name in config.STEM_NAMES:
+            for stem_name in settings.stem_names:
                 stem_file = stems_source_dir / f"{stem_name}.wav"
                 if stem_file.exists():
                     shutil.copy2(stem_file, output_dir / f"{stem_name}.wav")

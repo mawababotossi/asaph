@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Literal
 
 import aiosqlite
+import anyio
 from fastapi import APIRouter, Depends, File, Form, UploadFile
 from pydantic import BaseModel, Field, field_validator
 
@@ -26,12 +27,12 @@ from ..models import (
     CueType,
     JobKind,
     JobStatus,
-    Song,
     SeparationJob,
+    Song,
     SongSection,
 )
-from ..repositories.song_repo import SongRepository
 from ..repositories.job_repo import JobRepository
+from ..repositories.song_repo import SongRepository
 
 router = APIRouter(prefix="/api", tags=["songs"])
 
@@ -251,9 +252,14 @@ async def _emballer(files: list[UploadFile], destination: Path) -> str:
             await piste.seek(0)
             zf.writestr(info, await piste.read())
 
+    return await anyio.to_thread.run_sync(_empreinte_du_fichier, destination)
+
+
+def _empreinte_du_fichier(chemin: Path) -> str:
+    """SHA-256 par morceaux d'un fichier déjà sur disque. Fonction bloquante."""
     empreinte = hashlib.sha256()
-    with open(destination, "rb") as archive:
-        while morceau := archive.read(1024 * 1024):
+    with open(chemin, "rb") as fichier:
+        while morceau := fichier.read(1024 * 1024):
             empreinte.update(morceau)
     return empreinte.hexdigest()
 
@@ -268,10 +274,10 @@ async def _recevoir(file: UploadFile, destination: Path) -> str:
     """
     empreinte = hashlib.sha256()
     await file.seek(0)
-    with open(destination, "wb") as sortie:
+    async with await anyio.open_file(destination, "wb") as sortie:
         while morceau := await file.read(1024 * 1024):
             empreinte.update(morceau)
-            sortie.write(morceau)
+            await sortie.write(morceau)
     return empreinte.hexdigest()
 
 

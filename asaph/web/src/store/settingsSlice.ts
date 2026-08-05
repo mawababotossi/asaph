@@ -1,5 +1,6 @@
 import type { StateCreator } from 'zustand'
 import type { AppSettings, PadFile, PadPack } from '../types'
+import type { RootStore } from './playerStore'
 import { api } from '../api/client'
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -65,20 +66,24 @@ export interface SettingsSlice {
 
 /** Convert server string dict into typed AppSettings, merging defaults. */
 function parseSettings(raw: Record<string, string>): AppSettings {
-  const merged: any = { ...DEFAULT_SETTINGS }
+  const merged = { ...DEFAULT_SETTINGS }
   for (const [key, value] of Object.entries(raw)) {
     if (!(key in DEFAULT_SETTINGS)) continue
-    const defaultVal = (DEFAULT_SETTINGS as any)[key]
-    if (typeof defaultVal === 'number') {
+    // La clé vient d'être vérifiée présente : c'est ce qui rend la conversion
+    // sûre, et `Object.assign` évite d'exiger une signature d'index sur
+    // `AppSettings` — dont les clés sont justement closes.
+    const cle = key as keyof AppSettings
+    const defaut = DEFAULT_SETTINGS[cle]
+    if (typeof defaut === 'number') {
       const n = parseFloat(value)
-      if (!isNaN(n)) merged[key] = n
-    } else if (typeof defaultVal === 'boolean') {
-      merged[key] = value === 'true' || value === '1'
+      if (!isNaN(n)) Object.assign(merged, { [cle]: n })
+    } else if (typeof defaut === 'boolean') {
+      Object.assign(merged, { [cle]: value === 'true' || value === '1' })
     } else {
-      merged[key] = value
+      Object.assign(merged, { [cle]: value })
     }
   }
-  return merged as AppSettings
+  return merged
 }
 
 /** Serialize AppSettings partial into string dict for server. */
@@ -91,7 +96,10 @@ function serializeSettings(partial: Partial<AppSettings>): Record<string, string
   return out
 }
 
-export const createSettingsSlice: StateCreator<SettingsSlice> = (set, get) => ({
+export const createSettingsSlice: StateCreator<RootStore, [], [], SettingsSlice> = (
+  set,
+  get,
+) => ({
   settings: { ...DEFAULT_SETTINGS },
   padFiles: [],
   padPacks: [],
@@ -109,7 +117,7 @@ export const createSettingsSlice: StateCreator<SettingsSlice> = (set, get) => ({
         padVolume: parsed.default_pad_volume,
         padPreset: parsed.default_pad_preset,
         padAutoTransition: parsed.pad_auto_transition,
-      } as any)
+      })
     } catch (e) {
       console.error('Failed to load settings', e)
       set({ isSettingsLoaded: true })
@@ -122,7 +130,7 @@ export const createSettingsSlice: StateCreator<SettingsSlice> = (set, get) => ({
   updateSetting: async (key, value) => {
     set(state => ({ settings: { ...state.settings, [key]: value } }))
     try {
-      await api.updateSettings(serializeSettings({ [key]: value } as any))
+      await api.updateSettings(serializeSettings({ [key]: value } as Partial<AppSettings>))
     } catch (e) {
       console.error('Failed to save setting', key, e)
     }
@@ -130,7 +138,7 @@ export const createSettingsSlice: StateCreator<SettingsSlice> = (set, get) => ({
     // Le `setTimeout` de 100 ms d'autrefois n'était qu'un contournement de
     // l'ancien `disposePadAudio`, qui ne rendait pas la main proprement.
     if (key === 'pad_source') {
-      const state = get() as any
+      const state = get()
       if (state.padEnabled) {
         await state.stopPad()
         await state.startPad(0)
@@ -160,7 +168,7 @@ export const createSettingsSlice: StateCreator<SettingsSlice> = (set, get) => ({
     try {
       const newFile = await api.uploadPadFile(file, packId, note)
       set(state => ({ padFiles: [newFile, ...state.padFiles] }))
-    } catch (e: any) {
+    } catch (e) {
       console.error('Failed to upload pad file', e)
       throw e  // Re-throw so UI can display the error
     }
@@ -173,8 +181,7 @@ export const createSettingsSlice: StateCreator<SettingsSlice> = (set, get) => ({
       // If the deleted file was the active pad source, fallback to synth
       const current = get().settings.pad_source
       if (current === fileId) {
-        const state = get() as any
-        state.updateSetting('pad_source', 'synth')
+        get().updateSetting('pad_source', 'synth')
       }
     } catch (e) {
       console.error('Failed to delete pad file', e)
@@ -206,8 +213,7 @@ export const createSettingsSlice: StateCreator<SettingsSlice> = (set, get) => ({
       // If the deleted pack was the active pad source, fallback to synth
       const current = get().settings.pad_source
       if (current === packId) {
-        const state = get() as any
-        state.updateSetting('pad_source', 'synth')
+        get().updateSetting('pad_source', 'synth')
       }
     } catch (e) {
       console.error('Failed to delete pad pack', e)

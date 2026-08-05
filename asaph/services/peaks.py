@@ -58,7 +58,7 @@ def extract_peaks(wav_path: Path, samples: int = 1000) -> list[float]:
             "-ar", str(PEAKS_SAMPLE_RATE),
             "-",
         ],
-        capture_output=True,
+        capture_output=True, check=False,
     )
     if result.returncode != 0:
         raise TranscodeError(

@@ -154,22 +154,10 @@ def get_settings() -> Settings:
     return Settings()
 
 
-# --- Rétro-compatibilité (transition progressive) ----------------------------
-# Ces constantes seront supprimées une fois toutes les références migrées.
-_s = get_settings()
-BASE_DIR = _s.base_dir
-DATA_DIR = _s.data_dir
-STEMS_DIR = _s.stems_dir
-PREVIEWS_DIR = _s.previews_dir
-DB_PATH = _s.db_path
-WEB_DIR = _s.web_dir
-STEM_MODEL = _s.stem_model
-BS_ROFORMER_CHECKPOINT = _s.bs_roformer_checkpoint
-STEM_NAMES = _s.stem_names
-STEM_SAMPLE_RATE = _s.stem_sample_rate
-STEM_FORMAT = _s.stem_format
-HOST = _s.host
-PORT = _s.port
+# Les constantes de rétro-compatibilité (`BASE_DIR`, `STEM_NAMES`, `PORT`…) ont
+# été supprimées au Lot 9. Elles figeaient la configuration à l'import du module,
+# ce qui rendait `ASAPH_DATA_DIR` sans effet sur tout code les lisant : passer par
+# `get_settings()` est le seul accès qui reflète l'environnement réel.
 
 # Note : la création des répertoires n'est volontairement PAS faite ici.
 # data_dir pointe désormais vers le répertoire personnel de l'utilisateur ;

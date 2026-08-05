@@ -27,10 +27,9 @@ from __future__ import annotations
 import asyncio
 import logging
 import zipfile
+from collections.abc import Callable
 from pathlib import Path
 from tempfile import TemporaryDirectory
-
-from collections.abc import Callable
 
 from ..config import get_settings
 from ..core.errors import InvalidFileError, SeparationCancelled
@@ -239,7 +238,7 @@ def _entrees_audio(zf: zipfile.ZipFile) -> list[str]:
             continue
         nom = info.filename
         base = Path(nom).name
-        if nom.startswith("__MACOSX/") or base.startswith("._") or base.startswith("."):
+        if nom.startswith("__MACOSX/") or base.startswith(("._", ".")):
             continue
         if Path(base).suffix.lower() not in ALLOWED_AUDIO_EXTENSIONS:
             continue

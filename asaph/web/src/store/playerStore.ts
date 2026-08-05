@@ -40,8 +40,8 @@ export const createRootStore = () =>
   create<RootStore>((set, get, api) => ({
     ...createLibrarySlice(set, get, api),
     ...createPadSlice(set, get, api),
-    ...createSettingsSlice(set as any, get as any, api as any),
-    ...createWorshipSlice(set as any, get as any, api as any),
+    ...createSettingsSlice(set, get, api),
+    ...createWorshipSlice(set, get, api),
     ...createEngineSlice(set, get, api),
     ...createSongDataSlice(set, get, api),
     ...createAudioSlice(set, get, api),

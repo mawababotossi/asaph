@@ -69,7 +69,7 @@ async def install_engine(request: Request) -> StreamingResponse:
                         # démarrage du serveur (WorkerSupervisor ne se relance
                         # pas de lui-même).
                         request.app.state.worker.start()
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 # Le flux est déjà commencé : on ne peut plus renvoyer de code
                 # d'erreur HTTP, seulement un dernier événement lisible.
                 log.exception("Installation du moteur interrompue")

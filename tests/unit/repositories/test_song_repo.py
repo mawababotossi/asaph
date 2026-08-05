@@ -2,14 +2,11 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
-
 import pytest
 
-from asaph.models import BandCue, BeatGrid, Song, SongSection, SongStatus, CueType
-from asaph.repositories.song_repo import SongRepository
 from asaph.core.errors import SongNotFoundError
-
+from asaph.models import BandCue, BeatGrid, CueType, Song, SongSection, SongStatus
+from asaph.repositories.song_repo import SongRepository
 
 # =============================================================================
 # Helpers
@@ -474,7 +471,7 @@ async def test_delete_song_not_found(song_repo: SongRepository):
 @pytest.mark.unit
 async def test_delete_song_cascade_jobs(song_repo: SongRepository, job_repo):
     """✅ Cascade delete : suppression du chant supprime les jobs associés."""
-    from asaph.models import SeparationJob, JobStatus
+    from asaph.models import JobStatus, SeparationJob
 
     song = create_test_song()
     await song_repo.create(song)

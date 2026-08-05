@@ -4,11 +4,10 @@ from __future__ import annotations
 
 import pytest
 
+from asaph.core.errors import JobNotFoundError
 from asaph.models import JobStatus, SeparationJob, Song
 from asaph.repositories.job_repo import JobRepository
 from asaph.repositories.song_repo import SongRepository
-from asaph.core.errors import JobNotFoundError
-
 
 # =============================================================================
 # Helpers

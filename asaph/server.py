@@ -36,9 +36,11 @@ from .routes import (
     library,
     previews,
     remote,
-    settings as settings_routes,
     songs,
     stems,
+)
+from .routes import (
+    settings as settings_routes,
 )
 from .worker.supervisor import WorkerSupervisor
 
@@ -152,13 +154,6 @@ app.include_router(previews.router)
 app.include_router(library.router)
 app.include_router(settings_routes.router)
 app.include_router(remote.router)
-
-# Rétro-compatibilité : l'ancien endpoint POST /api/songs/preview
-# est maintenant dans previews.router sous /api/previews/
-# On ajoute un redirect pour l'ancien chemin.
-from .routes.previews import create_preview  # noqa: E402
-
-app.post("/api/songs/preview", tags=["previews"], include_in_schema=False)(create_preview)
 
 
 # ---------------------------------------------------------------------------

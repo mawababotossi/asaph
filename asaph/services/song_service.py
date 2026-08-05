@@ -9,11 +9,10 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import shutil
-import tempfile
+from collections.abc import Callable
 from pathlib import Path
 
-from collections.abc import Callable
+import anyio
 
 from ..config import get_settings
 from ..core.errors import SeparationCancelled, SeparationError
@@ -200,7 +199,7 @@ async def process_preview(
         def _on_progress(p: float) -> None:
             _set_status("processing", p)
 
-        stems = await loop.run_in_executor(
+        await loop.run_in_executor(
             None,
             lambda: separate(
                 tmp_file,
@@ -219,8 +218,8 @@ async def process_preview(
 
     except Exception as exc:
         log.exception("Erreur preview %s", preview_id)
-        with open(status_file, "w") as f:
-            json.dump({"status": "error", "error": str(exc)}, f)
+        async with await anyio.open_file(status_file, "w") as f:
+            await f.write(json.dumps({"status": "error", "error": str(exc)}))
     finally:
         if tmp_file.exists():
             tmp_file.unlink()

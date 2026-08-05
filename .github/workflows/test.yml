@@ -43,6 +43,11 @@ jobs:
         python -m pip install --upgrade pip
         pip install -e ".[dev,separation]"
 
+    # Le pendant backend de `npm run lint`. Sans ce garde-fou, les 366
+    # avertissements purgés au Lot 9 seraient revenus en trois mois.
+    - name: Lint
+      run: ruff check .
+
     # Le seuil de couverture (80 %) est porté par `addopts` dans pytest.ini :
     # une seule source de vérité, valable en local comme en CI.
     - name: Run tests with pytest
@@ -77,8 +82,8 @@ jobs:
     - name: Install dependencies
       run: npm ci
 
-    # Les violations existantes sont gelées dans eslint-suppressions.json ;
-    # ce job échoue donc sur toute NOUVELLE violation, pas sur la dette.
+    # La dette gelée dans `eslint-suppressions.json` a été purgée au Lot 9 :
+    # ce job échoue désormais sur la moindre violation, sans exception.
     - name: Lint
       run: npm run lint
 

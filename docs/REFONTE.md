@@ -1141,7 +1141,7 @@ d'écrire *la panne est en aval, vérifiez le câble et l'ampli* plutôt qu'un
 
 ---
 
-### Lot 9 — Nettoyage (1 j)
+### Lot 9 — Nettoyage ✅ **TERMINÉ**
 
 **Objectif.** Retirer le poids mort révélé par les lots précédents.
 
@@ -1158,9 +1158,91 @@ d'écrire *la panne est en aval, vérifiez le câble et l'ampli* plutôt qu'un
 | Route de rétro-compat `POST /api/songs/preview` (`server.py:112-114`) | Supprimer | Aucun client ne l'appelle plus |
 
 **Critères d'acceptation.**
-- [ ] `ruff check .` et `npm run lint` sans avertissement.
-- [ ] Couverture backend ≥ 80 % avec `omit` réduit à `__main__.py` seul.
-- [ ] `git ls-files | wc -l` diminue.
+- [x] `ruff check .` et `npm run lint` sans avertissement — **366 → 0** côté
+      backend, **26 → 0** côté frontend, `eslint-suppressions.json` supprimé.
+      Aucune règle éteinte (voir écart 1 pour le périmètre de `ruff`).
+- [~] Couverture backend ≥ 80 % avec `omit` réduit à `__main__.py` seul —
+      **84,6 %**, `omit` réduit de 8 modules à **2** : les deux points d'entrée
+      de processus (voir écart 3).
+- [x] `git ls-files | wc -l` diminue — **328 → 318** (−10) : douze fichiers
+      retirés, deux fichiers de tests ajoutés.
+
+**Écarts assumés par rapport au plan.**
+
+1. **`ruff` ne regarde pas `experiment/` ni `notebooks/`.** Sur les 366
+   avertissements du dépôt, **255 y vivaient** — l'archive R&D MagentaRT, un
+   autre projet, avec son propre `pyproject.toml`, que `asaph` n'importe nulle
+   part et que l'exécutable n'embarque pas. Les corriger reviendrait à réécrire
+   un prototype gelé pour satisfaire un linter qui n'a rien à y dire. Ils sont
+   donc exclus par `extend-exclude`, et **aucune règle n'est désactivée** : les
+   111 avertissements de `asaph/` et `tests/` sont corrigés un par un.
+2. **`B008` est enseigné plutôt que corrigé.** Trente-et-un des avertissements
+   étaient des `Depends(...)` / `File(...)` en valeur par défaut. Ce n'est pas le
+   piège de l'objet mutable partagé que la règle traque : FastAPI ne les évalue
+   pas comme des défauts, il les lit comme des déclarations d'injection.
+   `flake8-bugbear.extend-immutable-calls` apprend au linter la signature du
+   framework ; la règle reste active partout ailleurs.
+3. **`omit` descend à deux entrées, pas une.** `asaph/worker/__main__.py` a
+   exactement le même statut que `asaph/__main__.py` : un corps qui ne s'exécute
+   que lorsqu'un interpréteur est lancé dessus, vérifié autrement — le
+   smoke-test du binaire pour l'un, `test_worker_supervisor.py` pour l'autre.
+   L'inclure aurait ajouté 35 lignes mortes au dénominateur pour zéro
+   information. Les six autres modules — `routes/*`, `server.py`,
+   `audio_analyzer.py`, `transcode.py`, `export_service.py`,
+   `background_tasks.py` — sont désormais **mesurés**.
+4. **Le pan par stem n'était déjà plus dans JOUER.** Le Lot 3 a construit
+   l'écran de scène à partir de zéro : `PanKnob` n'y a jamais été descendu. Il
+   n'y avait donc rien à retirer — mais rien ne l'empêchait de revenir. Le
+   travail réel a été de le **verrouiller dans les deux sens** :
+   `playBudget.test.ts` interdit `PanKnob|setStemPan` sous `screens/play/` et
+   **exige** que `Mixer/PanKnob.tsx` existe et soit utilisé dans `prepare/`.
+   Sans cette seconde assertion, supprimer purement et simplement le composant
+   aurait fait passer le test en ayant retiré une fonctionnalité au lieu de la
+   déplacer.
+5. **Le `Magenta_RT.md` de la racine est supprimé, pas archivé.** Il était le
+   doublon exact — au caractère de fin de fichier près — de
+   `docs/research/Magenta_RT.md`, vers lequel le README pointait déjà. Archiver
+   une copie d'un fichier vivant aurait ajouté du poids mort au lieu d'en
+   retirer.
+
+**Travaux imprévus, rendus nécessaires par la purge des avertissements.**
+
+| Constat | Correction |
+|---|---|
+| Dix écritures de fichier bloquaient la boucle d'évènements (`ASYNC230`) : réception d'un chant, d'un pad, d'une archive, écriture des peaks et des statuts. Un envoi de 200 Mo fige la progression SSE et toute autre requête le temps de la copie — sur l'unique poste de l'église, pendant qu'un import tourne | `anyio.open_file` / `anyio.to_thread.run_sync` ; `anyio` passe de dépendance transitive à dépendance déclarée, puisqu'on l'importe |
+| Sept `except Exception` muets, dont deux `except: pass` (`BLE001`, `S110`), avalaient la cause exacte des deux seules pannes possibles de l'analyse : fichier illisible, ou moteur absent | Trace conservée (`log.exception` / `exc_info=True`). C'est la même information, mais elle existe maintenant |
+| Douze `subprocess.run` sans `check` explicite (`PLW1510`) : tous inspectent `returncode` eux-mêmes, mais rien ne le disait au lecteur | `check=False` explicite |
+| `stem_separator._extract_audio` lisait `config.STEM_SAMPLE_RATE`, figé à l'import, et levait `RuntimeError` là où le reste de la chaîne lève `TranscodeError` | Les deux défauts disparaissent avec la duplication |
+| `settingsSlice` et `worshipSlice` étaient typés contre eux-mêmes, d'où six `as any` dans `playerStore` et trois `get() as any` pour atteindre le pad | Typés contre `RootStore`, comme les sept autres tranches. Les neuf casts tombent d'eux-mêmes |
+| La forme d'onde décorative du panneau de détails tirait ses 32 barres au sort **à chaque rendu** : elles sautaient dès qu'on tapait dans la recherche voisine, ce qui donnait l'impression que quelque chose se chargeait | Tracé figé, calculé une fois |
+| `buttonVariants` était exporté sans aucun consommateur, et cassait le rechargement à chaud du fichier | Export retiré |
+| Réduire `omit` a révélé deux surfaces sans un seul test : les réglages et les pads (routes + trois repositories), et l'export/import de bibliothèque — le seul moyen qu'a une église de déménager sa bibliothèque ou de la retrouver après une panne de disque | `test_settings_routes.py` (17) et `test_library_routes.py` (11), dont l'aller-retour export → import qui compare ce qui ressort à ce qui est entré |
+| Ni `ruff` ni la couverture réelle n'étaient des gates CI — les 366 avertissements seraient revenus en trois mois | `ruff check .` ajouté au job backend ; le job frontend échoue désormais sur la moindre violation, sans filet |
+
+**Résultat mesuré.**
+
+| | Avant | Après |
+|---|---|---|
+| Avertissements `ruff` (dépôt) | 366 | **0** |
+| Avertissements `ruff` (`asaph/` + `tests/`) | 111 | **0** |
+| Dette lint frontend gelée | 9 fichiers, 21 `any` | **0** — `eslint-suppressions.json` supprimé |
+| Modules exclus de la couverture | 8 (dont `routes/*`) | **2** (points d'entrée de processus) |
+| Couverture backend | 88,9 % (8 modules masqués) | **84,6 %** (2 modules masqués) |
+| Tests backend | 445 | **473** (+28) |
+| Tests frontend | 490 vitest | **495** vitest + 4 Playwright |
+| Fichiers suivis par git | 328 | **318** (−10 : −12 retirés, +2 tests) |
+| Écritures bloquant la boucle d'évènements | 10 | **0** |
+| Gates de lint en CI | 1 (frontend, avec filet) | **2**, sans filet |
+
+Le chiffre de couverture **baisse de 4,3 points alors que la couverture réelle
+monte** : les six modules démasqués — routes, serveur, transcodage, export —
+étaient les moins testés du dépôt, et ce sont eux que le `omit` cachait. 84,6 %
+mesurés sur 3 237 lignes valent mieux que 88,9 % sur 1 673.
+
+**Ce que le Lot 9 n'a pas fait, délibérément.** `experiment/` et `notebooks/`
+(23 fichiers, l'archive MagentaRT) restent dans le dépôt : le README les
+référence comme prototypes, et leur suppression n'est pas dans le périmètre du
+lot. Ils sont simplement hors de portée du linter.
 
 ---
 
@@ -1206,10 +1288,10 @@ Une case vide bloque la clôture du lot correspondant.
 | Modules chargés au démarrage serveur | torch + librosa | ni l'un ni l'autre | 1 | **aucun des deux** ✅ |
 | Démarrage serveur | ~5 s | < 1,5 s | 1 | **~50 ms** (binaire, à froid) ✅ |
 | Lignes de `audioSlice.ts` | 818 | < 300 | 2 | **475** (−42 %) — cible non atteinte, écart documenté |
-| Tests frontend | 0 | ≥ 30 | 0, 2, 3 | **490** vitest + **4** Playwright ✅ |
-| Tests backend verts | 134 (+2 échecs, 8 erreurs) | 100 % verts | 0 | **385, 0 échec** ✅ |
+| Tests frontend | 0 | ≥ 30 | 0, 2, 3 | **495** vitest + **4** Playwright ✅ |
+| Tests backend verts | 134 (+2 échecs, 8 erreurs) | 100 % verts | 0, 9 | **473, 0 échec** ✅ |
 | Couverture backend | 87,3 % | ≥ 80 % | 0 | **88,5 %** ✅ |
-| Gates CI bloquants | 1 (pytest) | 4 | 0, 3 | **5 + smoke-test binaire** ✅ |
+| Gates CI bloquants | 1 (pytest) | 4 | 0, 3, 9 | **6 + smoke-test binaire** ✅ (`ruff` ajouté au Lot 9) |
 | Clics pour lancer le 1er chant | 4–5 | ≤ 2 | 3 | **1** ✅ |
 | Chargement d'un chant (cache chaud) | ~3–6 s | < 800 ms | 4 | |
 | Chargement d'un chant (à froid) | ~3–6 s | < 3 s | 4 | |
@@ -1222,7 +1304,9 @@ Une case vide bloque la clôture du lot correspondant.
 | Fonctionnement backend arrêté | impossible | setlist complet | 8 | **toutes les pièces en place** — précache de **5,3 ko** gzip (`sw.js` 0,8 + bundle déjà présent), écritures mises en file et rejouées, stems servis par l'OPFS. *Reste l'essai de bout en bout au navigateur.* |
 | Précision de la reprise après crash | n/a | ± 1 s | 8 | **± 1 s** ✅ — une écriture par seconde au maximum pendant la lecture |
 | Vérifications du pré-vol | 0 | 7 | 8 | **8** ✅ (les 7 du plan, plus l'intégrité des fichiers sur disque) |
-| Couverture backend (omit réduit) | 80 % (8 modules exclus) | ≥ 80 % réel | 9 | |
+| Couverture backend (omit réduit) | 88,9 % (8 modules exclus, 1 673 l. mesurées) | ≥ 80 % réel | 9 | **84,6 %** ✅ — 2 modules exclus (points d'entrée de processus), **3 237 l. mesurées** |
+| Avertissements de lint (backend + frontend) | 366 `ruff` + 21 `any` gelés | 0, sans filet | 9 | **0** ✅ — `eslint-suppressions.json` supprimé, `ruff` en gate CI |
+| Fichiers suivis par git | 328 | en baisse | 9 | **318** ✅ (−10) |
 
 ---
 
@@ -1322,18 +1406,16 @@ livrable installable arrive au bout de 5 jours**, et non à la fin.
 
 ## 10. Prochaine action
 
-**Lot 9** : nettoyage. Les lots 0 à 8 sont terminés — le harnais existe, il y a
-un artefact qu'on peut donner à une église, le moteur audio est sorti du store,
-les deux écrans de STRATEGIE.md existent pour de bon, le chargement ne dépend
-plus du réseau, le saut de section est devenu un geste musical, un import ne se
-perd plus, Asaph se pilote sans regarder l'écran, et ce qui pouvait tomber un
-dimanche matin se voit désormais la veille au soir.
+**Les dix lots sont écrits.** Le harnais existe, il y a un artefact qu'on peut
+donner à une église, le moteur audio est sorti du store, les deux écrans de
+STRATEGIE.md existent pour de bon, le chargement ne dépend plus du réseau, le
+saut de section est devenu un geste musical, un import ne se perd plus, Asaph se
+pilote sans regarder l'écran, ce qui pouvait tomber un dimanche matin se voit
+désormais la veille au soir — et le poids mort est parti.
 
-**Le chemin critique est fini.** Il ne reste que le Lot 9 : du poids mort à
-retirer — `web-legacy/`, les constantes de rétro-compatibilité de `config.py`,
-la route `POST /api/songs/preview`, les 107 avertissements `ruff` du dépôt, et
-la réduction du `coverage.run.omit` qui rend la couverture affichée optimiste.
-Aucune de ces lignes ne change ce que l'utilisateur voit.
+**Le chemin critique est fini.** Ce qui reste n'est plus du code à écrire : c'est
+du code livré qu'il faut éprouver. Aucune des lignes du Lot 9 ne change ce que
+l'utilisateur voit ; les lignes qui suivent, elles, ne se vérifient qu'en jouant.
 
 **Ce qui reste avant de pouvoir dire « Asaph ne tombe pas ».** Trois des quatre
 critères du Lot 8 ne se cochent qu'avec un vrai navigateur, une vraie

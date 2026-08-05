@@ -9,6 +9,7 @@ en codes HTTP.
 from __future__ import annotations
 
 from collections.abc import AsyncIterator, Iterator
+from typing import ClassVar
 
 import aiosqlite
 import pytest
@@ -155,7 +156,7 @@ class TestUpdateBeatgrid:
     redétection la reprenne.
     """
 
-    GRILLE = {
+    GRILLE: ClassVar[dict] = {
         "bpm": 72.5,
         "time_signature": 3,
         "beats": [0.0, 0.827, 1.655, 2.482],

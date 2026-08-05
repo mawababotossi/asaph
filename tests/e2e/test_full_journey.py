@@ -10,8 +10,8 @@ séparation IA est simulée (voir conftest).
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable
 
 import pytest
 from fastapi.testclient import TestClient

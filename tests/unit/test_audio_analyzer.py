@@ -12,6 +12,7 @@ qu'à l'oreille et pour laquelle la parade est la correction manuelle.
 
 from __future__ import annotations
 
+import itertools
 import wave
 from pathlib import Path
 
@@ -78,7 +79,7 @@ class TestDetectBeatgrid:
         beats = detect_beatgrid(piste)["beats"]
 
         assert len(beats) >= 40
-        ecarts = [b - a for a, b in zip(beats, beats[1:])]
+        ecarts = [b - a for a, b in itertools.pairwise(beats)]
         attendu = 60 / 90
         # 30 ms de tolérance : la résolution d'une trame librosa à 22 050 Hz
         # vaut déjà 23 ms, un temps ne peut pas être plus précis que ça.

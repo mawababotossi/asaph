@@ -136,8 +136,6 @@ def _label_sections_intelligently(bounds: list[float], y, sr: int, duration: flo
 
     # Assigner labels
     labels = [""] * n
-    verse_counter = 1
-    chorus_counter = 1
 
     for i in range(n):
         sec_duration = bounds[i + 1] - bounds[i]
@@ -212,7 +210,9 @@ def detect_sections(wav_path: Path) -> list[dict]:
         try:
             bounds = librosa.segment.agglomerative(features, k=n_sections)
         except Exception:
-            log.warning("Segmentation echouee, fallback decoupage uniforme")
+            log.warning(
+                "Segmentation echouee, fallback decoupage uniforme", exc_info=True
+            )
             bounds = np.linspace(0, features.shape[1], n_sections + 1, dtype=int)[1:-1]
 
         bound_times = librosa.frames_to_time(bounds, sr=sr)
@@ -266,14 +266,14 @@ def detect_sections(wav_path: Path) -> list[dict]:
         log.info("Sections detectees : %d", len(sections))
         return sections
 
-    except Exception as e:
-        log.error("Erreur critique lors de la detection des sections: %s", e)
+    except Exception:
+        log.exception("Erreur critique lors de la detection des sections")
         # Fallback minimal
         duration = 0.0
         try:
             duration = librosa.get_duration(path=str(wav_path))
         except Exception:
-            pass
+            log.warning("Durée illisible pour %s", wav_path.name, exc_info=True)
         return [{
             "id": "section_0",
             "label": "Full Track",
@@ -351,8 +351,8 @@ def detect_beatgrid(wav_path: Path) -> dict:
             "source": "auto",
         }
 
-    except Exception as e:
-        log.error("Erreur lors de la detection de la grille : %s", e)
+    except Exception:
+        log.exception("Erreur lors de la detection de la grille")
         return vide
 
 
@@ -443,14 +443,14 @@ def analyze(wav_path: Path) -> dict:
             "key": key,
             "duration": round(duration, 2),
         }
-    except Exception as e:
-        log.error("Erreur critique lors de l'analyse (fichier potentiellement invalide) : %s", e)
+    except Exception:
+        log.exception("Erreur critique lors de l'analyse (fichier potentiellement invalide)")
         # Fallback gracieux
         duration = 0.0
         try:
             duration = librosa.get_duration(path=str(wav_path))
         except Exception:
-            pass
+            log.warning("Durée illisible pour %s", wav_path.name, exc_info=True)
         return {
             "bpm": 0.0,
             "key": "-",

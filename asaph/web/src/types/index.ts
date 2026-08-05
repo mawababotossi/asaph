@@ -84,6 +84,12 @@ export interface ImportResult {
   title?: string;
 }
 
+/** Réponse de `POST /library/import` : ce que le serveur a réellement recréé. */
+export interface ImportLibraryResult {
+  imported: number;
+  songs: { id: string; title: string }[];
+}
+
 export interface FadeUpdate {
   fade_in: number;
   fade_out: number;

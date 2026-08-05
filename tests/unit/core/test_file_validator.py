@@ -14,13 +14,11 @@ from unittest.mock import Mock
 
 import pytest
 
+from asaph.core.errors import InvalidFileError
 from asaph.core.file_validator import (
     validate_media_file,
     validate_zip_file,
-    MAX_FILE_SIZE,
-    ALLOWED_MEDIA_EXTENSIONS,
 )
-from asaph.core.errors import InvalidFileError
 
 
 def create_mock_upload(

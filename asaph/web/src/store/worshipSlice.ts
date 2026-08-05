@@ -44,7 +44,7 @@ export interface WorshipSlice {
 const SOFT_STEMS: StemName[] = ['drums', 'bass', 'guitar']
 const ALL_STEMS: StemName[] = ['vocals', 'drums', 'bass', 'guitar', 'piano', 'other']
 
-function getCrossfade(get: () => any): number {
+function getCrossfade(get: () => RootStore): number {
   const s = get().settings
   return s?.crossfade_duration ?? 3
 }

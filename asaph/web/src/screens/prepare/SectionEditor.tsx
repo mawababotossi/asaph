@@ -39,7 +39,11 @@ export function SectionEditor({ onClose }: { onClose: () => void }) {
     })
   }
 
-  const handleUpdate = (id: string, field: keyof SongSection, value: any) => {
+  const handleUpdate = <K extends keyof SongSection>(
+    id: string,
+    field: K,
+    value: SongSection[K],
+  ) => {
     updateSection(id, { [field]: value })
   }
 

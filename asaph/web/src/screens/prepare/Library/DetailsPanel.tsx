@@ -4,6 +4,19 @@ import { formatDuration, songStatusLabel } from "../../../utils/format"
 
 const FOCUS_RING = "focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d946ef]"
 
+/** Tracé décoratif tenant lieu de forme d'onde tant qu'aucune n'est chargée.
+ *
+ * Il était tiré au sort à chaque rendu : les 32 barres sautaient dès qu'on
+ * tapait dans la recherche voisine, ce qui donnait l'impression que quelque
+ * chose se chargeait. Figé une fois pour toutes, il dit la même chose sans
+ * bouger — et le jour où la vraie forme d'onde arrivera ici, elle remplacera
+ * une constante, pas un générateur.
+ */
+const BARRES_DECORATIVES = Array.from({ length: 32 }, (_, i) => {
+  const onde = Math.abs(Math.sin(i * 1.7) * Math.sin(i * 0.41 + 0.9))
+  return { hauteur: 20 + onde * 60, opacite: 0.3 + onde * 0.7 }
+})
+
 interface DetailsPanelProps {
   song: Song | null
   job?: ImportJob
@@ -49,14 +62,11 @@ export function DetailsPanel({ song, job, hasSongs, onLoad, onDelete, onExport, 
         {/* Waveform placeholder */}
         <div className="h-20 bg-[#1e1e1e] border border-[#404040] rounded-sm flex items-center justify-center">
           <div className="flex items-center gap-16 opacity-30">
-            {[...Array(32)].map((_, i) => (
+            {BARRES_DECORATIVES.map(({ hauteur, opacite }, i) => (
               <div
                 key={i}
                 className="w-0.5 bg-[#d946ef] rounded-full"
-                style={{
-                  height: `${Math.random() * 60 + 20}%`,
-                  opacity: 0.3 + Math.random() * 0.7
-                }}
+                style={{ height: `${hauteur}%`, opacity: opacite }}
               />
             ))}
           </div>

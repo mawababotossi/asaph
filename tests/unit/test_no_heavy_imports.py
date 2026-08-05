@@ -47,6 +47,7 @@ def _modules_loaded_by(module: str) -> list[str]:
         [sys.executable, "-c", _PROBE.format(module=module, heavy=HEAVY_MODULES)],
         capture_output=True,
         text=True,
+        check=False,
     )
     assert result.returncode == 0, f"import de {module} impossible :\n{result.stderr}"
     return json.loads(result.stdout.strip().splitlines()[-1])

@@ -42,6 +42,11 @@ const INTERDITS: { nom: string; motif: RegExp }[] = [
   { nom: 'infobulle', motif: /\stitle=|Tooltip/ },
   { nom: 'défilement horizontal', motif: /overflow-x-(auto|scroll)/ },
   { nom: 'fenêtre modale', motif: /\bfixed inset-0\b|role="dialog"|<dialog\b/ },
+  // Lot 9 : le panoramique par stem reste dans PRÉPARER (`Mixer/PanKnob.tsx`).
+  // Placer une image stéréo est un choix qu'on fait le samedi, l'oreille dans
+  // le casque — pas un geste qu'on tente d'un doigt, une guitare à la main,
+  // devant l'assemblée. Ce motif interdit qu'il redescende ici.
+  { nom: 'panoramique par stem', motif: /PanKnob|setStemPan/ },
 ]
 
 describe("budget fermé de l'écran JOUER", () => {
@@ -89,5 +94,20 @@ describe('éclatement du panneau de réglages', () => {
       .map((chemin) => ({ chemin, lignes: readFileSync(chemin, 'utf8').split('\n').length }))
       .filter(({ lignes }) => lignes > 200)
     expect(trop).toEqual([])
+  })
+})
+
+describe('le panoramique par stem', () => {
+  // L'interdit ci-dessus dit où il ne doit pas être. Celui-ci dit où il doit
+  // rester : sans lui, supprimer purement et simplement `PanKnob` ferait passer
+  // les deux tests, en ayant retiré une fonctionnalité au lieu de la déplacer.
+  it('reste disponible dans PRÉPARER', () => {
+    const preparer = fichiersSous(join(DOSSIER_JOUER, 'prepare'))
+    expect(preparer.some((c) => c.endsWith('Mixer/PanKnob.tsx'))).toBe(true)
+
+    const utilisateurs = preparer.filter((chemin) =>
+      /<PanKnob\b/.test(readFileSync(chemin, 'utf8')),
+    )
+    expect(utilisateurs.length).toBeGreaterThan(0)
   })
 })

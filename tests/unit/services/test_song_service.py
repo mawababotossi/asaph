@@ -7,12 +7,11 @@ from pathlib import Path
 
 import pytest
 
-from asaph.models import Song, SeparationJob, SongStatus, JobStatus, SongSection
-from asaph.repositories.song_repo import SongRepository
-from asaph.repositories.job_repo import JobRepository
-from asaph.services.song_service import process_song, process_preview, redetect_sections
 from asaph.core.errors import SeparationError
-
+from asaph.models import JobStatus, SeparationJob, Song, SongStatus
+from asaph.repositories.job_repo import JobRepository
+from asaph.repositories.song_repo import SongRepository
+from asaph.services.song_service import process_preview, process_song, redetect_sections
 
 # =============================================================================
 # Tests process_song()
@@ -215,8 +214,7 @@ async def test_process_preview_success(
     status_file = settings_override.previews_dir / preview_id / "status.json"
     assert status_file.exists()
 
-    with open(status_file) as f:
-        status = json.load(f)
+    status = json.loads(status_file.read_text())
 
     assert status["status"] == "done"
     assert status["progress"] == 1.0
@@ -283,8 +281,7 @@ async def test_process_preview_error_status(
 
     # Vérifier status.json
     status_file = settings_override.previews_dir / preview_id / "status.json"
-    with open(status_file) as f:
-        status = json.load(f)
+    status = json.loads(status_file.read_text())
 
     assert status["status"] == "error"
     assert "Separation failed" in status["error"]

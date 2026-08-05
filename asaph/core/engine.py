@@ -79,7 +79,7 @@ def _python_version(executable: str) -> tuple[int, int] | None:
     try:
         sortie = subprocess.run(
             [executable, "-c", "import sys; print(sys.version_info[0], sys.version_info[1])"],
-            capture_output=True, text=True, timeout=10,
+            capture_output=True, text=True, timeout=10, check=False,
         )
     except (OSError, subprocess.SubprocessError):
         return None
@@ -414,7 +414,7 @@ def _run_child(tache: str, charge: dict) -> int:
         else:
             _emit({"error": f"Tâche inconnue : {tache}"})
             return 2
-    except Exception as exc:  # noqa: BLE001 — tout échec doit revenir au parent
+    except Exception as exc:
         log.exception("Échec de la tâche %s", tache)
         _emit({"error": f"{type(exc).__name__}: {exc}"})
         return 1

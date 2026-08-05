@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import logging
-import shutil
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-from fastapi import APIRouter, Form, UploadFile, File
+import anyio
+from fastapi import APIRouter, File, Form, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel as PydanticBaseModel
 
@@ -84,10 +84,12 @@ async def upload_pad_file(
     filename = file.filename or f"pad_{file_id}"
     dest = pad_dir / f"{file_id}_{filename}"
 
-    # Write file
-    with open(dest, "wb") as f:
-        content = await file.read()
-        f.write(content)
+    # Écriture hors de la boucle : un pad fait couramment plusieurs dizaines
+    # de mégaoctets, et la barre de progression d'un import en cours attend sur
+    # la même boucle.
+    content = await file.read()
+    async with await anyio.open_file(dest, "wb") as f:
+        await f.write(content)
 
     pad_file = PadFile(
         id=file_id,

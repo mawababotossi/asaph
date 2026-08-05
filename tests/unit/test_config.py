@@ -108,7 +108,7 @@ class TestSettingsPaths:
 
         result = subprocess.run(
             [sys.executable, "-c", "import asaph.config"],
-            env=env, capture_output=True, text=True,
+            env=env, capture_output=True, text=True, check=False,
         )
 
         assert result.returncode == 0, result.stderr

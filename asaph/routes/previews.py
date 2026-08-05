@@ -10,6 +10,7 @@ import tempfile
 import uuid
 from pathlib import Path
 
+import anyio
 from fastapi import APIRouter, File, Form, UploadFile
 from fastapi.responses import FileResponse
 
@@ -57,11 +58,16 @@ async def create_preview(
     preview_dir.mkdir(parents=True, exist_ok=True)
 
     tmp_file = Path(tempfile.gettempdir()) / f"preview_source_{preview_id}.tmp"
-    with open(tmp_file, "wb") as buffer:
-        shutil.copyfileobj(file.file, buffer)
 
-    with open(preview_dir / "status.json", "w") as f:
-        json.dump({"status": "queued", "progress": 0.0}, f)
+    def _deposer_la_source() -> None:
+        """Copie l'envoi sur disque. Bloquant, donc hors de la boucle."""
+        with open(tmp_file, "wb") as buffer:
+            shutil.copyfileobj(file.file, buffer)
+
+    await anyio.to_thread.run_sync(_deposer_la_source)
+
+    async with await anyio.open_file(preview_dir / "status.json", "w") as f:
+        await f.write(json.dumps({"status": "queued", "progress": 0.0}))
 
     create_safe_task(
         process_preview(preview_id, tmp_file, model, shifts, overlap),
@@ -78,8 +84,8 @@ async def get_preview_status(preview_id: str):
     status_file = settings.previews_dir / preview_id / "status.json"
     if not status_file.exists():
         raise PreviewNotFoundError(preview_id)
-    with open(status_file, "r") as f:
-        return json.load(f)
+    async with await anyio.open_file(status_file) as f:
+        return json.loads(await f.read())
 
 
 @router.get("/{preview_id}/stems/{stem_name}.ogg")

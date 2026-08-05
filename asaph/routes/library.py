@@ -7,11 +7,15 @@ from fastapi import APIRouter, Depends, File, UploadFile
 from fastapi.responses import StreamingResponse
 
 from ..core.capabilities import has_separation_engine
-from ..core.errors import InvalidFileError, SeparationEngineMissingError
+from ..core.errors import SeparationEngineMissingError
 from ..core.file_validator import validate_zip_file
 from ..core.reconcile import find_orphans, recover_orphan
 from ..db.connection import db_dependency
-from ..services.export_service import export_library_zip, export_song_zip, import_library_zip
+from ..services.export_service import (
+    export_library_zip,
+    export_song_zip,
+    import_library_zip,
+)
 
 router = APIRouter(prefix="/api", tags=["library"])
 

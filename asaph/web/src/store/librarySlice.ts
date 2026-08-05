@@ -52,8 +52,9 @@ export const createLibrarySlice: StateCreator<LibrarySlice> = (set, get) => ({
     try {
       const songs = await api.getSongs()
       set({ songs, isLibraryLoading: false })
-    } catch (error: any) {
-      set({ libraryError: error.message, isLibraryLoading: false })
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      set({ libraryError: message, isLibraryLoading: false })
     }
   },
 

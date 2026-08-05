@@ -85,7 +85,7 @@ def extract_audio(
     ])
 
     log.info("Extraction audio : %s", " ".join(cmd))
-    result = subprocess.run(cmd, capture_output=True, text=True)
+    result = subprocess.run(cmd, capture_output=True, text=True, check=False)
     if result.returncode != 0:
         stderr_str = str(result.stderr) if result.stderr else "Unknown error"
         raise TranscodeError(f"ffmpeg error: {stderr_str[:500]}")
@@ -103,7 +103,7 @@ def probe_duration(path: Path) -> float:
     result = subprocess.run(
         ["ffprobe", "-v", "error", "-show_entries", "format=duration",
          "-of", "default=noprint_wrappers=1:nokey=1", str(path)],
-        capture_output=True, text=True,
+        capture_output=True, text=True, check=False,
     )
     if result.returncode != 0:
         log.warning("ffprobe a échoué sur %s : %s", path.name, result.stderr[:200])
@@ -144,7 +144,7 @@ def mix_to_wav(sources: list[Path], output_wav: Path) -> Path:
         str(output_wav),
     ])
 
-    result = subprocess.run(cmd, capture_output=True, text=True)
+    result = subprocess.run(cmd, capture_output=True, text=True, check=False)
     if result.returncode != 0:
         output_wav.unlink(missing_ok=True)
         stderr_str = str(result.stderr) if result.stderr else "Unknown error"
@@ -233,7 +233,7 @@ def ensure_encoded(song_dir: Path, stem_name: str, codec: str = DEFAULT_CODEC) -
     result = subprocess.run(
         ["ffmpeg", "-y", "-loglevel", "error", "-i", str(source),
          *_ENCODER_ARGS[codec], "-f", "ogg", str(tmp)],
-        capture_output=True,
+        capture_output=True, check=False,
     )
     if result.returncode != 0:
         tmp.unlink(missing_ok=True)

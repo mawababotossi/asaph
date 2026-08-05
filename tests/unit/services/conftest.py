@@ -8,9 +8,9 @@ Fournit des mocks pour les opérations I/O lourdes :
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Callable
 from unittest.mock import Mock
 
 import aiosqlite

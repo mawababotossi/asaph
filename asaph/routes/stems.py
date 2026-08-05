@@ -6,13 +6,12 @@ import asyncio
 import json
 import logging
 
-import aiosqlite
-from fastapi import APIRouter, Depends, HTTPException
+import anyio
+from fastapi import APIRouter
 from fastapi.responses import FileResponse
 
 from ..config import get_settings
-from ..core.errors import StemNotFoundError, TranscodeError
-from ..db.connection import db_dependency
+from ..core.errors import StemNotFoundError
 from ..services.peaks import DEFAULT_PEAKS_SAMPLES, extract_peaks
 from ..services.transcode import ensure_encoded, stem_source
 
@@ -92,7 +91,7 @@ async def get_stem_peaks(song_id: str, stem_name: str, samples: int = DEFAULT_PE
     loop = asyncio.get_event_loop()
     peaks = await loop.run_in_executor(None, extract_peaks, source, samples)
 
-    with open(peaks_file, "w") as f:
-        json.dump(peaks, f)
+    async with await anyio.open_file(peaks_file, "w") as f:
+        await f.write(json.dumps(peaks))
 
     return peaks

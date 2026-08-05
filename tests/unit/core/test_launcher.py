@@ -74,9 +74,8 @@ class TestVerrou:
         """Un Ctrl-C ne doit pas condamner les démarrages suivants."""
         chemin = launcher.lock_path(settings_override)
 
-        with pytest.raises(KeyboardInterrupt):
-            with launcher.instance_lock(settings_override, 8123):
-                raise KeyboardInterrupt
+        with pytest.raises(KeyboardInterrupt), launcher.instance_lock(settings_override, 8123):
+            raise KeyboardInterrupt
 
         assert not chemin.exists()
 
@@ -92,10 +91,12 @@ class TestVerrou:
         """
         chemin = launcher.lock_path(settings_override)
 
-        with pytest.raises(SystemExit):
-            with launcher.graceful_termination():
-                with launcher.instance_lock(settings_override, 8123):
-                    signal.raise_signal(signal.SIGTERM)
+        with (
+            pytest.raises(SystemExit),
+            launcher.graceful_termination(),
+            launcher.instance_lock(settings_override, 8123),
+        ):
+            signal.raise_signal(signal.SIGTERM)
 
         assert not chemin.exists()
 

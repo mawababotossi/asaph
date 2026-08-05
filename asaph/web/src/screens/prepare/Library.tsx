@@ -96,22 +96,22 @@ export function Library() {
 
     // Sort
     const sorted = [...filtered].sort((a, b) => {
-      let aVal: any = a[sortField]
-      let bVal: any = b[sortField]
+      const aVal = a[sortField]
+      const bVal = b[sortField]
 
       // Handle null/undefined
       if (aVal == null) return 1
       if (bVal == null) return -1
 
       // String comparison
-      if (typeof aVal === 'string') {
+      if (typeof aVal === 'string' && typeof bVal === 'string') {
         return sortDirection === 'asc'
           ? aVal.localeCompare(bVal)
           : bVal.localeCompare(aVal)
       }
 
       // Number comparison
-      return sortDirection === 'asc' ? aVal - bVal : bVal - aVal
+      return sortDirection === 'asc' ? Number(aVal) - Number(bVal) : Number(bVal) - Number(aVal)
     })
 
     return sorted

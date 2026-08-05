@@ -1,5 +1,63 @@
 # Changelog - Asaph
 
+## [non publié] — Lot 9 : nettoyage post-refonte
+
+Aucune de ces lignes ne change ce que voit l'utilisateur. C'est le dernier lot du
+chemin critique : on retire le poids mort que les huit lots précédents ont rendu
+visible, et on remet les garde-fous à leur vraie place.
+
+### 🧹 Poids mort retiré
+- **`asaph/web-legacy/`** supprimé : dix fichiers de l'interface d'avant React,
+  qu'aucun script, aucune CI et aucun paquet ne référençait plus.
+- **Constantes de rétro-compatibilité de `config.py`** (`BASE_DIR`, `STEM_NAMES`,
+  `PORT`…) supprimées. Elles figeaient la configuration à l'import du module :
+  tout code qui les lisait ignorait `ASAPH_DATA_DIR`. `get_settings()` est
+  désormais le seul accès.
+- **`stem_separator._extract_audio`** supprimé, au profit de
+  `services/transcode.extract_audio` qu'il dupliquait — la copie lisait encore le
+  taux d'échantillonnage par une constante figée, et levait `RuntimeError` là où
+  le reste de la chaîne lève `TranscodeError`.
+- **`POST /api/songs/preview`** (route de rétro-compatibilité) supprimée : plus
+  aucun client ne l'appelait. `POST /api/previews` la remplace depuis longtemps.
+- **Racine du dépôt rangée** : le journal d'implémentation de 43 ko et
+  `OPTIMIZATIONS.md` descendent sous `docs/archive/` ; le `Magenta_RT.md` de la
+  racine était un doublon exact de `docs/research/Magenta_RT.md` et disparaît.
+
+### 🎚️ Écran JOUER
+- **Le panoramique par stem reste dans PRÉPARER.** Il n'a jamais été dans JOUER
+  depuis le Lot 3 ; `playBudget.test.ts` le verrouille désormais dans les deux
+  sens — interdit dans `screens/play/`, exigé dans `Mixer/PanKnob.tsx`.
+
+### 🔍 Ce que les outils voyaient sans le dire
+- **`ruff check .` propre** : 366 avertissements corrigés, aucune règle éteinte.
+  Douze `subprocess.run` sans `check` explicite, dix écritures de fichier
+  bloquant la boucle d'évènements (un envoi de 200 Mo figeait la progression et
+  toute autre requête — corrigé par `anyio`), sept `except Exception` muets qui
+  avalaient la cause d'un import raté, trois variables mortes.
+- **`npm run lint` propre sans filet** : `eslint-suppressions.json` supprimé.
+  Les 21 `any` gelés depuis le Lot 0 sont typés pour de bon — dont les six casts
+  du store racine, qui tombent parce que `settingsSlice` et `worshipSlice` sont
+  enfin typés contre `RootStore`.
+- **La forme d'onde décorative du panneau de détails ne saute plus** : elle était
+  tirée au sort à chaque rendu.
+- **Les deux lints sont maintenant des gates CI**, backend comme frontend.
+
+### 📈 Couverture
+- `coverage.run.omit` réduit de **8 modules à 2** : ne restent que les deux
+  points d'entrée de processus (`asaph/__main__.py`, `asaph/worker/__main__.py`).
+  Les routes, le serveur et les services de transcodage sont désormais mesurés.
+- Deux surfaces qui n'avaient aucun test en ont : les **réglages et les pads**
+  (17 tests) et l'**export/import de bibliothèque** (11 tests), aller-retour
+  compris.
+
+### 📊 Statistiques
+- **473** tests backend (+28), **495** tests frontend (+5), **4** Playwright.
+- Couverture backend **84,6 %** avec `omit` réduit (contre 88,9 % avec 8 modules
+  masqués — le chiffre baisse, ce qu'il mesure augmente).
+- Fichiers suivis par git : **328 → 318** (douze retirés, deux tests ajoutés).
+
+---
+
 ## [non publié] — Lot 8 : pré-vol et garantie dimanche
 
 ### 🛟 Ce qui ne doit pas tomber un dimanche matin

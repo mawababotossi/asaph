@@ -119,7 +119,9 @@ async def _traiter(job: SeparationJob) -> None:
         # panne est peut-être passagère (disque plein, GPU occupé, moteur qui
         # démarre mal). Au-delà, s'obstiner ne ferait que rejouer l'échec.
         if job.attempts < MAX_ATTEMPTS:
-            log.warning("Job %s en échec, remis en file : %s", job.id, exc)
+            log.warning(
+                "Job %s en échec, remis en file : %s", job.id, exc, exc_info=True
+            )
             await _remettre_en_file(job)
         else:
             log.error("Job %s abandonné après %d tentatives : %s", job.id, job.attempts, exc)

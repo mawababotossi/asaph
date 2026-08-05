@@ -20,6 +20,12 @@ requires-python = ">=3.10"
 # embarqué dans l'exécutable distribué (~40 Mo). Aucune dépendance ici ne doit
 # tirer torch, librosa ou numpy — voir tests/unit/test_no_heavy_imports.py.
 dependencies = [
+    # Déjà tiré par starlette ; déclaré ici parce qu'on l'importe directement
+    # depuis le Lot 9. Les routes qui écrivent un fichier reçu (import de chant,
+    # pad, archive) le font par `anyio.open_file` : un envoi de 200 Mo écrit
+    # avec `open()` bloque la boucle, donc le flux de progression et toute autre
+    # requête, le temps de la copie.
+    "anyio>=4.0",
     "fastapi>=0.110",
     "uvicorn[standard]>=0.29",
     "aiosqlite>=0.20",
@@ -65,14 +71,39 @@ dev = [
     "coverage[toml]>=7.4",
 ]
 
+[tool.ruff]
+target-version = "py310"
+# `experiment/` et `notebooks/` sont l'archive R&D MagentaRT : un autre projet,
+# avec son propre `pyproject.toml`, jamais importé par `asaph` ni empaqueté dans
+# l'exécutable. Les 255 avertissements qu'il porte ne disent rien sur le code
+# livré, et les corriger reviendrait à réécrire un prototype gelé. Aucune règle
+# n'est désactivée ailleurs : ce qui compte, `asaph/` et `tests/`, est propre.
+extend-exclude = ["experiment", "notebooks"]
+
+# `Depends(...)`, `File(...)`, `Query(...)` en valeur par défaut ne sont pas le
+# piège de l'objet mutable partagé que B008 traque : FastAPI ne les évalue pas
+# comme des défauts, il les lit comme des déclarations d'injection. C'est la
+# signature du framework, pas une négligence — on l'apprend au linter plutôt que
+# d'éteindre la règle, qui reste active partout ailleurs.
+[tool.ruff.lint.flake8-bugbear]
+extend-immutable-calls = [
+    "fastapi.Body",
+    "fastapi.Depends",
+    "fastapi.File",
+    "fastapi.Form",
+    "fastapi.Header",
+    "fastapi.Query",
+]
+
+# La couverture ne compte que ce que `pytest` peut atteindre. Les deux seuls
+# modules exclus sont des points d'entrée de processus : leur corps ne s'exécute
+# que lorsqu'un vrai interpréteur est lancé dessus (`python -m asaph`,
+# `python -m asaph.worker`), ce que la CI vérifie autrement — le smoke-test du
+# binaire pour l'un, `test_worker_supervisor.py` pour l'autre. Tout le reste,
+# routes comprises, est mesuré : une couverture qui s'exclut ses propres routes
+# ne mesure plus rien (réduction du Lot 9, de 8 modules à 2).
 [tool.coverage.run]
 omit = [
     "asaph/__main__.py",
-    "asaph/audio_analyzer.py",
-    "asaph/core/background_tasks.py",
-    "asaph/routes/*",
-    "asaph/server.py",
-    "asaph/services/export_service.py",
-    "asaph/services/transcode.py",
-    "asaph/stem_separator.py",
+    "asaph/worker/__main__.py",
 ]
