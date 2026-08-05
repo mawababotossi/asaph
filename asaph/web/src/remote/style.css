@@ -1,0 +1,273 @@
+/*
+ * La télécommande, en CSS écrit à la main.
+ *
+ * Pas de Tailwind ici : la feuille de l'application pèse 46 ko avant compression
+ * pour une page qui a besoin de quatre boutons. Ce fichier en fait deux, et
+ * c'est ce qui permet à `/remote` de tenir sous les 60 ko du critère sur un
+ * téléphone de 2019.
+ *
+ * Les couleurs sont celles de la charte « Logic Pro » de l'application — le
+ * magenta pour ce qui est actif, l'orange pour ce qui va mal — mais l'échelle
+ * n'a rien à voir : ici on vise le pouce d'une main, dans le noir, sans
+ * regarder.
+ */
+
+:root {
+  --fond: #000;
+  --surface: #1a1a1a;
+  --bord: #333;
+  --texte: #f5f5f5;
+  --discret: #8a8a8a;
+  --actif: #d946ef;
+  --alerte: #ff6b35;
+  --succes: #34d399;
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overscroll-behavior: none;
+}
+
+body {
+  background: var(--fond);
+  color: var(--texte);
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  /* Une sélection de texte déclenchée par un appui maintenu ferait apparaître
+     un menu contextuel par-dessus les boutons. */
+  user-select: none;
+}
+
+#app {
+  height: 100%;
+}
+
+.ecran {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right)
+    env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+
+/* -- En-tête : où en est le culte -------------------------------------- */
+
+.entete {
+  padding: 0.9rem 1rem 0.6rem;
+  min-height: 4.2rem;
+}
+
+.chant {
+  font-size: 1.15rem;
+  font-weight: 600;
+  line-height: 1.25;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.section {
+  margin-top: 0.15rem;
+  font-size: 0.85rem;
+  color: var(--discret);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+/* -- Bandeau d'alerte --------------------------------------------------- */
+
+.bandeau {
+  margin: 0 0.75rem 0.5rem;
+  padding: 0.55rem 0.75rem;
+  border-radius: 6px;
+  background: rgba(255, 107, 53, 0.15);
+  border: 1px solid rgba(255, 107, 53, 0.45);
+  color: var(--alerte);
+  font-size: 0.85rem;
+  text-align: center;
+}
+
+.bandeau[hidden] {
+  display: none;
+}
+
+/* -- Les quatre touches ------------------------------------------------- */
+
+.grille {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  grid-template-rows: 1fr 1fr;
+  gap: 0.6rem;
+  padding: 0 0.75rem 0.5rem;
+  min-height: 0;
+}
+
+.touche {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  /* Aucune cible sous 88 px : c'est un pouce, pas un curseur. */
+  min-height: 88px;
+  padding: 0.5rem;
+  border: 1px solid var(--bord);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--texte);
+  font: inherit;
+  font-size: 1.05rem;
+  font-weight: 600;
+  text-align: center;
+  cursor: pointer;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease,
+    transform 60ms ease;
+}
+
+.touche:active {
+  transform: scale(0.97);
+}
+
+.touche:focus-visible {
+  outline: 2px solid var(--actif);
+  outline-offset: 2px;
+}
+
+/* Bascule enclenchée : doux, boucle, pad. */
+.touche[data-on="1"] {
+  border-color: var(--actif);
+  background: rgba(217, 70, 239, 0.18);
+}
+
+/* Confirmation de l'aller-retour, le temps d'un clignement. */
+.touche[data-retour="ok"] {
+  border-color: var(--succes);
+}
+
+.touche[data-retour="ko"] {
+  border-color: var(--alerte);
+  background: rgba(255, 107, 53, 0.15);
+}
+
+.touche .mention {
+  font-size: 0.7rem;
+  font-weight: 400;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--discret);
+  min-height: 0.9rem;
+}
+
+.touche[data-on="1"] .mention {
+  color: var(--actif);
+}
+
+/* -- Pied : l'état du fil ----------------------------------------------- */
+
+.pied {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.5rem 1rem calc(0.6rem + env(safe-area-inset-bottom));
+  font-size: 0.72rem;
+  color: var(--discret);
+  font-variant-numeric: tabular-nums;
+}
+
+.pastille {
+  display: inline-block;
+  width: 0.5rem;
+  height: 0.5rem;
+  margin-right: 0.4rem;
+  border-radius: 50%;
+  background: var(--discret);
+  vertical-align: baseline;
+}
+
+.pastille[data-etat="connecte"] {
+  background: var(--succes);
+}
+
+.pastille[data-etat="perdu"],
+.pastille[data-etat="connexion"] {
+  background: var(--alerte);
+}
+
+.pastille[data-etat="refuse"] {
+  background: #ef4444;
+}
+
+/* -- Appairage ----------------------------------------------------------- */
+
+.appairage {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  padding: 2rem 1.5rem;
+  text-align: center;
+}
+
+.appairage h1 {
+  margin: 0;
+  font-size: 1.3rem;
+  font-weight: 600;
+}
+
+.appairage p {
+  margin: 0;
+  max-width: 22rem;
+  color: var(--discret);
+  font-size: 0.9rem;
+  line-height: 1.5;
+}
+
+.appairage input {
+  width: 8.5rem;
+  padding: 0.7rem;
+  border: 1px solid var(--bord);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--texte);
+  font: inherit;
+  font-size: 2rem;
+  font-weight: 600;
+  letter-spacing: 0.5rem;
+  text-align: center;
+  text-indent: 0.5rem;
+}
+
+.appairage input:focus {
+  outline: 2px solid var(--actif);
+  outline-offset: 2px;
+}
+
+.appairage button {
+  padding: 0.8rem 2rem;
+  border: none;
+  border-radius: 8px;
+  background: var(--actif);
+  color: #fff;
+  font: inherit;
+  font-size: 1rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.erreur {
+  color: var(--alerte);
+  font-size: 0.85rem;
+  min-height: 1.2rem;
+}

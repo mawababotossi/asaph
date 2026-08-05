@@ -4,9 +4,16 @@
  * Regroupés ici parce que trois consommateurs les partagent — les boutons, les
  * raccourcis clavier et l'en-tête — et qu'une deuxième implémentation de
  * « quel est le chant suivant ? » finirait par diverger.
+ *
+ * Depuis le Lot 7 le calcul lui-même vit dans `store/navigation.ts` : la
+ * télécommande et la pédale MIDI posent la même question hors de tout
+ * composant, donc hors de tout hook. Ce fichier n'est plus que l'habillage
+ * React de fonctions pures — ce qui est exactement ce qu'on voulait éviter de
+ * dupliquer.
  */
 
 import { usePlayerStore } from '../../store/playerStore'
+import { chantsJouables, chantVoisin, indexSection, sectionVoisine } from '../../store/navigation'
 import type { Song, SongSection } from '../../types'
 
 export interface SectionNav {
@@ -24,22 +31,22 @@ export function useSectionNav(): SectionNav {
   const activeSectionId = usePlayerStore((s) => s.activeSectionId)
   const queueSection = usePlayerStore((s) => s.queueSection)
 
-  const index = sections.findIndex((s) => s.id === activeSectionId)
+  const index = indexSection(sections, activeSectionId)
   const courante = index >= 0 ? sections[index] : null
-  const peutReculer = index > 0
-  const peutAvancer = index >= 0 && index < sections.length - 1
+  const avant = sectionVoisine(sections, activeSectionId, -1)
+  const apres = sectionVoisine(sections, activeSectionId, 1)
 
   return {
     sections,
     courante,
     index,
-    peutReculer,
-    peutAvancer,
+    peutReculer: avant !== null,
+    peutAvancer: apres !== null,
     precedente: () => {
-      if (peutReculer) queueSection(sections[index - 1].id)
+      if (avant) queueSection(avant.id)
     },
     suivante: () => {
-      if (peutAvancer) queueSection(sections[index + 1].id)
+      if (apres) queueSection(apres.id)
     },
   }
 }
@@ -59,10 +66,10 @@ export function useSongNav(): SongNav {
   const currentSongId = usePlayerStore((s) => s.currentSongId)
   const loadSong = usePlayerStore((s) => s.loadSong)
 
-  const setlist = songs.filter((s) => s.status === 'ready')
+  const setlist = chantsJouables(songs)
   const index = setlist.findIndex((s) => s.id === currentSongId)
-  const precedent = index > 0 ? setlist[index - 1] : null
-  const suivant = index >= 0 && index < setlist.length - 1 ? setlist[index + 1] : null
+  const precedent = chantVoisin(songs, currentSongId, -1)
+  const suivant = chantVoisin(songs, currentSongId, 1)
 
   return {
     setlist,
