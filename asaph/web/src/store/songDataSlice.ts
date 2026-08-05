@@ -13,7 +13,8 @@
 import type { StateCreator } from 'zustand'
 
 import { api } from '../api/client'
-import type { BandCue, SongSection } from '../types'
+import { BeatGrid } from '../audio/BeatGrid'
+import type { BandCue, BeatGridData, SongSection } from '../types'
 import type { RootStore } from './playerStore'
 
 export interface SongDataSlice {
@@ -21,14 +22,41 @@ export interface SongDataSlice {
   currentSongCues: BandCue[]
   cuesEnabled: boolean
 
+  /**
+   * La grille rythmique du chant courant, **déjà mise à l'échelle du tempo**.
+   *
+   * C'est celle que lisent la quantification et l'affichage : ses instants sont
+   * exprimés dans le temps du Transport, seul repère que le moteur sache viser.
+   * `null` veut dire « pas de quantification possible », et tous les modes de
+   * saut retombent alors sur l'immédiat.
+   */
+  beatGrid: BeatGrid | null
+  /** La grille telle que détectée, à vitesse normale. Source de toute remise à l'échelle. */
+  _baseBeatGrid: BeatGrid | null
+
+  setBeatGrid: (data: BeatGridData | null) => void
+  /** Recalcule `beatGrid` pour une vitesse de lecture donnée. Appelé par le tempo. */
+  _rescaleBeatGrid: (rate: number) => void
+  /** Enregistre une grille corrigée à la main. */
+  saveBeatGrid: (grid: BeatGrid) => Promise<void>
+  /** Relance la détection côté serveur. Écrase une correction manuelle. */
+  redetectBeatGrid: () => Promise<void>
+
   /** Section contenant la tête de lecture. */
   activeSectionId: string | null
   /** Section annoncée par le compte à rebours. */
   upcomingSectionId: string | null
   /** Section choisie à l'écran, qui n'est pas forcément celle qui joue. */
   selectedSectionId: string | null
-  /** Section qui prendra la main à la fin de la section courante. */
+  /** Section qui prendra la main : à la fin de la courante, ou sur un temps armé. */
   queuedSectionId: string | null
+  /**
+   * Instant du Transport où le saut armé aura lieu. `null` : rien d'armé, ou
+   * une mise en file qui n'a pas d'échéance (mode « finir la section »).
+   */
+  jumpAt: number | null
+  /** Temps musicaux restant avant le saut armé, pour l'annonce « dans 3 temps ». */
+  beatsUntilJump: number | null
   activeCueId: string | null
 
   setSections: (sections: SongSection[]) => void
@@ -49,14 +77,59 @@ export const createSongDataSlice: StateCreator<RootStore, [], [], SongDataSlice>
   currentSongCues: [],
   cuesEnabled: true,
 
+  beatGrid: null,
+  _baseBeatGrid: null,
+
   activeSectionId: null,
   upcomingSectionId: null,
   selectedSectionId: null,
   queuedSectionId: null,
+  jumpAt: null,
+  beatsUntilJump: null,
   activeCueId: null,
 
   setSections: (sections) => set({ currentSongSections: sections }),
   setSelectedSection: (id) => set({ selectedSectionId: id }),
+
+  setBeatGrid: (data) => {
+    const base = BeatGrid.from(data)
+    set({ _baseBeatGrid: base, beatGrid: base?.withRate(get().tempoAdjustment) ?? null })
+  },
+
+  _rescaleBeatGrid: (rate) => {
+    const base = get()._baseBeatGrid
+    set({ beatGrid: base?.withRate(rate) ?? null })
+  },
+
+  /**
+   * Optimiste, comme l'édition des sections : la grille corrigée sert
+   * immédiatement, la base rattrape. Un tap tempo ne peut pas attendre un
+   * aller-retour réseau pour changer ce qu'on entend.
+   */
+  saveBeatGrid: async (grid) => {
+    const { currentSongId } = get()
+    if (!currentSongId) return
+
+    get().setBeatGrid(grid.toData())
+    try {
+      const enregistree = await api.updateBeatgrid(currentSongId, grid.toData())
+      get().patchSong(currentSongId, { beatgrid: enregistree })
+    } catch (e) {
+      console.error('Failed to save beatgrid', e)
+    }
+  },
+
+  redetectBeatGrid: async () => {
+    const { currentSongId } = get()
+    if (!currentSongId) return
+    try {
+      const detectee = await api.redetectBeatgrid(currentSongId)
+      get().setBeatGrid(detectee)
+      get().patchSong(currentSongId, { beatgrid: detectee })
+    } catch (e) {
+      console.error('Failed to redetect beatgrid', e)
+    }
+  },
 
   addSection: async (sectionParams) => {
     const { currentSongId } = get()

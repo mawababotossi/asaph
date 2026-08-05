@@ -2,14 +2,16 @@ interface PanKnobProps {
   value: number       // -1 to +1
   onChange: (val: number) => void
   color: string
+  ariaLabel?: string
 }
 
-export function PanKnob({ value, onChange, color }: PanKnobProps) {
+export function PanKnob({ value, onChange, color, ariaLabel }: PanKnobProps) {
   const displayValue = value === 0 ? 'C' : value < 0 ? `L${Math.round(Math.abs(value) * 100)}` : `R${Math.round(value * 100)}`
 
   return (
     <div className="flex flex-col items-center w-full px-1">
-      <div className="relative w-full h-3 flex items-center">
+      {/* Input invisible : le focus clavier s'affiche sur la piste du potentiomètre. */}
+      <div className="relative w-full h-3 flex items-center rounded-full has-[:focus-visible]:ring-1 has-[:focus-visible]:ring-[#d946ef]">
         {/* Track background */}
         <div className="absolute inset-x-0 h-1 bg-[#13131a] rounded-full border border-[#22222d]" />
 
@@ -35,6 +37,7 @@ export function PanKnob({ value, onChange, color }: PanKnobProps) {
           value={Math.round(value * 100)}
           onChange={(e) => onChange(parseInt(e.target.value) / 100)}
           onDoubleClick={() => onChange(0)}
+          aria-label={ariaLabel}
           className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
         />
       </div>

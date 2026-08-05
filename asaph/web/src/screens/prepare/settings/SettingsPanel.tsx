@@ -14,15 +14,19 @@ import { AdvancedTab } from './AdvancedTab'
 import { AudioTab } from './AudioTab'
 import { GeneralTab } from './GeneralTab'
 import { PacksTab } from './PacksTab'
+import { RemoteTab } from './RemoteTab'
 
-type Onglet = 'general' | 'audio' | 'packs' | 'avance'
+type Onglet = 'general' | 'audio' | 'packs' | 'telecommande' | 'avance'
 
 const ONGLETS: { id: Onglet; label: string }[] = [
   { id: 'general', label: 'Général' },
   { id: 'audio', label: 'Audio & pad' },
   { id: 'packs', label: 'Packs pad' },
+  { id: 'telecommande', label: 'Télécommande' },
   { id: 'avance', label: 'Avancé' },
 ]
+
+const FOCUS_RING = "focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-emerald-500"
 
 export function SettingsPanel({ onClose }: { onClose: () => void }) {
   const settings = usePlayerStore((state) => state.settings)
@@ -44,6 +48,15 @@ export function SettingsPanel({ onClose }: { onClose: () => void }) {
     fetchPadPacks()
   }, [fetchPadFiles, fetchPadPacks])
 
+  // Échap ferme le panneau : équivalent clavier du clic sur le fond.
+  useEffect(() => {
+    const fermerSurEchap = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose()
+    }
+    window.addEventListener('keydown', fermerSurEchap)
+    return () => window.removeEventListener('keydown', fermerSurEchap)
+  }, [onClose])
+
   return (
     <div
       className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[100] flex items-center justify-center p-6"
@@ -55,7 +68,7 @@ export function SettingsPanel({ onClose }: { onClose: () => void }) {
       >
         <div className="flex items-center justify-between p-4 border-b border-white/5 bg-[#1a1a2e] rounded-t-lg">
           <h2 className="text-white font-bold tracking-wider uppercase text-sm">Réglages</h2>
-          <button onClick={onClose} aria-label="Fermer" className="text-[#8b8baa] hover:text-white transition-colors">
+          <button onClick={onClose} aria-label="Fermer" className={`text-[#8b8baa] hover:text-white transition-colors rounded ${FOCUS_RING}`}>
             <X className="h-5 w-5" />
           </button>
         </div>
@@ -65,7 +78,7 @@ export function SettingsPanel({ onClose }: { onClose: () => void }) {
             <button
               key={o.id}
               onClick={() => setOnglet(o.id)}
-              className={`px-4 py-3 text-xs font-bold uppercase tracking-wide transition-colors border-b-2 ${
+              className={`px-4 py-3 text-xs font-bold uppercase tracking-wide transition-colors border-b-2 ${FOCUS_RING} focus-visible:ring-inset ${
                 onglet === o.id
                   ? 'border-emerald-500 text-white'
                   : 'border-transparent text-[#666688] hover:text-white/80'
@@ -98,6 +111,7 @@ export function SettingsPanel({ onClose }: { onClose: () => void }) {
               setUploadError={setUploadError}
             />
           )}
+          {onglet === 'telecommande' && <RemoteTab />}
           {onglet === 'avance' && <AdvancedTab settings={settings} updateSetting={updateSetting} />}
         </div>
       </div>

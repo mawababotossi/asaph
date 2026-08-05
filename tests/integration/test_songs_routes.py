@@ -145,3 +145,58 @@ class TestRenameSong:
 
         assert response.status_code == 200
         assert client.get(f"/api/songs/{song.id}").json()["fade_in"] == 2.0
+
+
+class TestUpdateBeatgrid:
+    """`PUT /songs/{id}/beatgrid` — la correction manuelle de la grille.
+
+    C'est la parade au risque du Lot 5 : la détection se trompe sur du worship
+    rubato, et il faut alors pouvoir poser la grille à la main sans qu'une
+    redétection la reprenne.
+    """
+
+    GRILLE = {
+        "bpm": 72.5,
+        "time_signature": 3,
+        "beats": [0.0, 0.827, 1.655, 2.482],
+        "downbeats": [0.0, 2.482],
+    }
+
+    def test_stores_the_grid(self, client: TestClient, song: Song) -> None:
+        response = client.put(f"/api/songs/{song.id}/beatgrid", json=self.GRILLE)
+
+        assert response.status_code == 200
+        body = response.json()
+        assert body["bpm"] == 72.5
+        assert body["time_signature"] == 3
+        assert body["beats"] == self.GRILLE["beats"]
+
+    def test_marks_the_grid_manual(self, client: TestClient, song: Song) -> None:
+        """Une grille posée par cette route ne peut pas se déclarer automatique."""
+        response = client.put(
+            f"/api/songs/{song.id}/beatgrid", json={**self.GRILLE, "source": "auto"}
+        )
+
+        assert response.status_code == 422
+
+    def test_persists_across_requests(self, client: TestClient, song: Song) -> None:
+        client.put(f"/api/songs/{song.id}/beatgrid", json=self.GRILLE)
+
+        detail = client.get(f"/api/songs/{song.id}").json()
+
+        assert detail["beatgrid"]["bpm"] == 72.5
+        assert detail["beatgrid"]["source"] == "manual"
+
+    def test_song_without_grid_reports_none(self, client: TestClient, song: Song) -> None:
+        assert client.get(f"/api/songs/{song.id}").json()["beatgrid"] is None
+
+    def test_rejects_impossible_tempo(self, client: TestClient, song: Song) -> None:
+        """0 BPM ne quantifie pas : il arme un saut qui n'arrive jamais."""
+        response = client.put(f"/api/songs/{song.id}/beatgrid", json={**self.GRILLE, "bpm": 0})
+
+        assert response.status_code == 422
+
+    def test_unknown_song_is_404(self, client: TestClient) -> None:
+        response = client.put("/api/songs/inexistant/beatgrid", json=self.GRILLE)
+
+        assert response.status_code == 404

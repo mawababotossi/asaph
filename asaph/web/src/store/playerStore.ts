@@ -13,6 +13,10 @@ import { createEngineSlice } from './engineSlice'
 import type { EngineSlice } from './engineSlice'
 import { createSongDataSlice } from './songDataSlice'
 import type { SongDataSlice } from './songDataSlice'
+import { createRemoteSlice } from './remoteSlice'
+import type { RemoteSlice } from './remoteSlice'
+import { createPreflightSlice } from './preflightSlice'
+import type { PreflightSlice } from './preflightSlice'
 
 // The root store combines all slices into a single store.
 export type RootStore = LibrarySlice &
@@ -21,7 +25,9 @@ export type RootStore = LibrarySlice &
   SongDataSlice &
   SettingsSlice &
   WorshipSlice &
-  EngineSlice
+  EngineSlice &
+  RemoteSlice &
+  PreflightSlice
 
 /**
  * Fabrique du store racine.
@@ -39,6 +45,8 @@ export const createRootStore = () =>
     ...createEngineSlice(set, get, api),
     ...createSongDataSlice(set, get, api),
     ...createAudioSlice(set, get, api),
+    ...createRemoteSlice(set, get, api),
+    ...createPreflightSlice(set, get, api),
   }))
 
 export const usePlayerStore = createRootStore()

@@ -1,6 +1,8 @@
 import { usePlayerStore } from '../../store/playerStore'
 import { Repeat, Sparkles, Heart, Leaf, Flame } from 'lucide-react'
 
+const FOCUS_RING = "focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d946ef]"
+
 /** Worship mode control cluster — doux/plein/prière/loop count */
 export function WorshipControls() {
   const isLooping = usePlayerStore(state => state.isLooping)
@@ -26,7 +28,7 @@ export function WorshipControls() {
       {/* Loop */}
       <button
         onClick={toggleLoop}
-        className={`w-20 h-8 rounded-sm text-[10px] font-bold transition-colors flex items-center justify-center gap-1.5 ${
+        className={`w-20 h-8 rounded-sm text-[10px] font-bold transition-colors flex items-center justify-center gap-1.5 ${FOCUS_RING} ${
           isLooping ? 'bg-emerald-500 text-black' : 'bg-[#20202d] text-[#666688] hover:bg-[#28283a] hover:text-white'
         }`}
       >
@@ -38,7 +40,7 @@ export function WorshipControls() {
       <button
         onClick={toggleBeatQuantize}
         title="Quantifier les loops au beat"
-        className={`w-20 h-6 rounded-sm text-[9px] font-bold transition-colors flex items-center justify-center ${
+        className={`w-20 h-6 rounded-sm text-[9px] font-bold transition-colors flex items-center justify-center ${FOCUS_RING} ${
           beatQuantize ? 'bg-amber-500/80 text-black' : 'bg-[#20202d] text-[#555577] hover:bg-[#28283a]'
         }`}
       >
@@ -50,7 +52,7 @@ export function WorshipControls() {
         <button
           onClick={handleSoft}
           title="Ambiance douce : fade drums/bass/guitar"
-          className={`w-9 h-8 rounded-sm text-[9px] font-bold transition-colors flex flex-col items-center justify-center gap-0.5 ${
+          className={`w-9 h-8 rounded-sm text-[9px] font-bold transition-colors flex flex-col items-center justify-center gap-0.5 ${FOCUS_RING} ${
             activePreset === 'soft' ? 'bg-emerald-500 text-black' : 'bg-[#20202d] text-[#666688] hover:bg-[#28283a] hover:text-white'
           }`}
         >
@@ -60,7 +62,7 @@ export function WorshipControls() {
         <button
           onClick={handleFull}
           title="Ambiance pleine : tous les stems"
-          className={`w-9 h-8 rounded-sm text-[9px] font-bold transition-colors flex flex-col items-center justify-center gap-0.5 ${
+          className={`w-9 h-8 rounded-sm text-[9px] font-bold transition-colors flex flex-col items-center justify-center gap-0.5 ${FOCUS_RING} ${
             activePreset === 'full' ? 'bg-amber-500 text-black' : 'bg-[#20202d] text-[#666688] hover:bg-[#28283a] hover:text-white'
           }`}
         >
@@ -73,7 +75,7 @@ export function WorshipControls() {
       <button
         onClick={togglePrayerMode}
         title="Mode prière : tout fade vers le pad"
-        className={`w-20 h-8 rounded-sm text-[10px] font-bold transition-all flex items-center justify-center gap-1.5 mt-1 ${
+        className={`w-20 h-8 rounded-sm text-[10px] font-bold transition-all flex items-center justify-center gap-1.5 mt-1 ${FOCUS_RING} ${
           worshipMode === 'prayer'
             ? 'bg-violet-500 text-white shadow-[0_0_20px_rgba(139,92,246,0.6)] animate-pulse'
             : 'bg-[#20202d] text-[#666688] hover:bg-[#28283a] hover:text-white'
@@ -87,7 +89,7 @@ export function WorshipControls() {
       <button
         onClick={() => setPersistMixer(!persistMixer)}
         title="Persist Mixer Settings (KEEP)"
-        className={`w-20 h-6 rounded-sm text-[9px] font-bold transition-colors flex items-center justify-center gap-1 mt-1 ${
+        className={`w-20 h-6 rounded-sm text-[9px] font-bold transition-colors flex items-center justify-center gap-1 mt-1 ${FOCUS_RING} ${
           persistMixer ? 'bg-blue-500 text-black' : 'bg-[#20202d] text-[#555577] hover:bg-[#28283a]'
         }`}
       >

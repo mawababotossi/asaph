@@ -46,6 +46,15 @@ jobs:
       run: |
         python -m pip install --upgrade pip
         pip install -e ".[packaging]"
+        pip install --upgrade build
+
+    # Le moteur de séparation s'installe, à la demande, avec `pip install
+    # asaph[separation]` dans son propre venv. Sans une roue livrée à côté de
+    # l'exécutable, ce `pip install` retombe sur l'index public, où `asaph`
+    # n'existe pas : l'installation du moteur échouerait pour tout le monde.
+    - name: Construire la roue d'Asaph
+      shell: bash
+      run: python -m build --wheel --outdir packaging/wheels
 
     - name: Construire l'exécutable
       run: pyinstaller packaging/asaph.spec --noconfirm

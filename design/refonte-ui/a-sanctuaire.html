@@ -1,0 +1,531 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Asaph — Direction A · Sanctuaire</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,300..700;1,9..144,300..600&family=Karla:ital,wght@0,300..700;1,400..600&display=swap" rel="stylesheet">
+<style>
+:root{
+  --papier:#F7F3EA;
+  --papier-creux:#EFE9DC;
+  --encre:#1A1611;
+  --encre-douce:#57503F;
+  --encre-pale:#8B8371;
+  --trait:#D8CFBC;
+  --trait-fort:#B9AE96;
+  --grenat:#8C2F2A;
+  --grenat-clair:#B4483F;
+  --sauge:#5E7150;
+  --ocre:#B3801E;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
+body{
+  background:var(--papier);
+  color:var(--encre);
+  font-family:'Karla',ui-sans-serif,sans-serif;
+  font-size:16px;line-height:1.55;
+  min-height:100vh;
+  position:relative;
+}
+/* grain de papier */
+body::before{
+  content:'';position:fixed;inset:0;pointer-events:none;z-index:99;opacity:.5;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.82' numOctaves='3'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)' opacity='.055'/%3E%3C/svg%3E");
+}
+.serif{font-family:'Fraunces',Georgia,serif;font-optical-sizing:auto}
+.filet{border-top:1px solid var(--trait)}
+.capitales{
+  font-size:11px;letter-spacing:.16em;text-transform:uppercase;
+  font-weight:600;color:var(--encre-pale);
+}
+.mono{font-variant-numeric:tabular-nums;font-feature-settings:'tnum'}
+
+/* ---------- ossature ---------- */
+.page{max-width:1180px;margin:0 auto;padding:0 56px 140px}
+header.enseigne{
+  display:flex;align-items:baseline;justify-content:space-between;
+  padding:44px 0 34px;
+}
+.marque{font-family:'Fraunces',serif;font-size:26px;font-weight:600;letter-spacing:-.01em}
+.marque em{font-style:italic;color:var(--grenat);font-weight:400}
+.reglages{
+  font-size:14px;color:var(--encre-douce);text-decoration:none;
+  border-bottom:1px solid var(--trait-fort);padding-bottom:2px;
+}
+.reglages:hover{color:var(--grenat);border-color:var(--grenat)}
+
+.colonnes{display:grid;grid-template-columns:1fr 336px;gap:72px;align-items:start}
+
+/* ---------- titres de section ---------- */
+.titre-rubrique{
+  display:flex;align-items:baseline;justify-content:space-between;
+  padding-bottom:14px;margin-bottom:2px;
+}
+.titre-rubrique h2{font-family:'Fraunces',serif;font-size:32px;font-weight:400;letter-spacing:-.015em}
+.compte{font-size:13px;color:var(--encre-pale)}
+
+/* ---------- bouton importer ---------- */
+.importer{
+  display:inline-flex;align-items:center;gap:10px;
+  font-family:'Karla',sans-serif;font-size:15px;font-weight:600;
+  background:none;border:1px solid var(--trait-fort);border-radius:999px;
+  padding:11px 22px;min-height:44px;color:var(--encre);cursor:pointer;
+  transition:background .18s ease,border-color .18s ease,color .18s ease;
+}
+.importer:hover{background:var(--encre);border-color:var(--encre);color:var(--papier)}
+.importer span{font-size:19px;line-height:0;margin-top:-2px}
+
+/* ---------- index des chants ---------- */
+.index{list-style:none}
+.chant{
+  display:grid;grid-template-columns:34px 1fr auto;gap:20px;align-items:baseline;
+  padding:19px 12px 19px 0;border-top:1px solid var(--trait);
+  cursor:pointer;position:relative;transition:padding-left .22s cubic-bezier(.2,.7,.3,1);
+}
+.chant:hover{padding-left:12px}
+.chant:hover::before{
+  content:'';position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--grenat);
+}
+.chant:hover .nom{color:var(--grenat)}
+.rang{font-size:13px;color:var(--encre-pale);padding-top:5px}
+.nom{font-family:'Fraunces',serif;font-size:22px;font-weight:400;letter-spacing:-.01em;line-height:1.25;transition:color .18s}
+.nom.sans-titre{font-style:italic;color:var(--encre-douce)}
+.auteur{font-size:14px;color:var(--encre-douce);margin-top:3px}
+.fiche{
+  display:flex;align-items:baseline;gap:18px;font-size:14px;color:var(--encre-douce);
+  white-space:nowrap;
+}
+.fiche .ton{
+  font-family:'Fraunces',serif;font-size:17px;color:var(--encre);
+  min-width:34px;text-align:right;
+}
+.pastille{
+  display:inline-flex;align-items:center;gap:7px;font-size:13px;color:var(--sauge);
+}
+.pastille::before{content:'';width:7px;height:7px;border-radius:50%;background:var(--sauge)}
+.pastille.travail{color:var(--ocre)}
+.pastille.travail::before{background:var(--ocre);animation:pouls 1.6s ease-in-out infinite}
+.pastille.souci{color:var(--grenat)}
+.pastille.souci::before{background:var(--grenat)}
+@keyframes pouls{0%,100%{opacity:1}50%{opacity:.25}}
+
+/* barre de progression d'import, intégrée à la ligne */
+.avancement{grid-column:2/4;margin-top:12px;height:3px;background:var(--papier-creux);border-radius:2px;overflow:hidden}
+.avancement i{display:block;height:100%;background:var(--ocre);width:67%}
+.mot-etat{grid-column:2/4;font-size:13px;color:var(--encre-douce);margin-top:8px}
+.mot-etat a{color:var(--grenat)}
+
+/* ---------- colonne du dimanche ---------- */
+.dimanche{
+  position:sticky;top:44px;
+  background:var(--papier-creux);
+  border:1px solid var(--trait);
+  padding:28px 26px 26px;
+}
+.dimanche h3{font-family:'Fraunces',serif;font-size:23px;font-weight:400;line-height:1.2}
+.dimanche .date{font-size:13px;color:var(--encre-pale);margin-top:4px;margin-bottom:22px}
+.ordre{list-style:none;counter-reset:o}
+.ordre li{
+  counter-increment:o;display:flex;gap:14px;align-items:baseline;
+  padding:13px 0;border-top:1px solid var(--trait);font-size:16px;
+}
+.ordre li::before{content:counter(o) '.';color:var(--encre-pale);font-size:13px;min-width:16px}
+.ordre li .t{flex:1}
+.ordre li .d{font-size:13px;color:var(--encre-pale)}
+.ordre li:first-child{border-top:none}
+.ajouter{
+  width:100%;margin-top:16px;min-height:44px;
+  background:none;border:1px dashed var(--trait-fort);color:var(--encre-douce);
+  font-family:'Karla',sans-serif;font-size:14px;cursor:pointer;padding:12px;
+}
+.ajouter:hover{border-color:var(--grenat);color:var(--grenat)}
+.lancer{
+  display:block;width:100%;margin-top:26px;min-height:64px;
+  background:var(--grenat);color:#FBF7EF;border:none;cursor:pointer;
+  font-family:'Fraunces',serif;font-size:19px;font-weight:500;letter-spacing:.02em;
+  transition:background .18s ease,transform .18s ease;
+  box-shadow:0 1px 0 rgba(26,22,17,.18);
+}
+.lancer:hover{background:#7A2723;transform:translateY(-1px)}
+.duree-totale{font-size:13px;color:var(--encre-pale);text-align:center;margin-top:11px}
+
+/* ================= PAGE D'UN CHANT ================= */
+.retour{
+  display:inline-flex;align-items:center;gap:9px;min-height:44px;
+  font-size:15px;color:var(--encre-douce);text-decoration:none;background:none;border:none;
+  cursor:pointer;font-family:'Karla',sans-serif;padding:0;
+}
+.retour:hover{color:var(--grenat)}
+.tete{padding:8px 0 34px;border-bottom:1px solid var(--trait);margin-bottom:38px}
+.tete h1{font-family:'Fraunces',serif;font-size:56px;font-weight:400;letter-spacing:-.025em;line-height:1.05;margin-top:18px}
+.tete .sous{font-size:17px;color:var(--encre-douce);margin-top:10px;display:flex;gap:20px;flex-wrap:wrap}
+.tete .sous b{font-weight:600;color:var(--encre)}
+
+.bloc{margin-bottom:52px}
+.bloc > h2{
+  font-family:'Fraunces',serif;font-size:25px;font-weight:400;margin-bottom:6px;
+}
+.bloc > p.aide{font-size:15px;color:var(--encre-douce);margin-bottom:22px;max-width:56ch}
+
+/* instruments */
+.instruments{display:grid;grid-template-columns:repeat(2,1fr);gap:0 40px}
+.instrument{
+  display:flex;align-items:center;gap:16px;padding:16px 0;
+  border-top:1px solid var(--trait);cursor:pointer;
+}
+.instrument .nom-i{font-family:'Fraunces',serif;font-size:20px;flex:1}
+.instrument .role{font-size:13px;color:var(--encre-pale);display:block;font-family:'Karla',sans-serif;margin-top:2px}
+.bascule{
+  width:56px;height:32px;border-radius:999px;background:var(--sauge);
+  position:relative;flex-shrink:0;transition:background .2s ease;
+}
+.bascule::after{
+  content:'';position:absolute;top:3px;left:27px;width:26px;height:26px;border-radius:50%;
+  background:var(--papier);transition:left .2s cubic-bezier(.3,.8,.3,1);
+  box-shadow:0 1px 2px rgba(26,22,17,.3);
+}
+.instrument.coupe .bascule{background:var(--trait-fort)}
+.instrument.coupe .bascule::after{left:3px}
+.instrument.coupe .nom-i{color:var(--encre-pale)}
+.etat-i{font-size:13px;color:var(--sauge);min-width:74px;text-align:right}
+.instrument.coupe .etat-i{color:var(--encre-pale)}
+
+/* ruban des sections */
+.ruban{display:flex;height:76px;border:1px solid var(--trait-fort);overflow:hidden}
+.ruban div{
+  position:relative;border-right:1px solid rgba(247,243,234,.7);
+  display:flex;align-items:flex-end;padding:8px 9px;overflow:hidden;
+  font-size:12px;font-weight:600;color:#fff;letter-spacing:.02em;white-space:nowrap;
+  cursor:pointer;transition:filter .15s;
+}
+.ruban div:last-child{border-right:none}
+.ruban div:hover{filter:brightness(1.12)}
+.ruban .c{background:#5E7150}
+.ruban .r{background:#8C2F2A}
+.ruban .x{background:var(--trait-fort);color:var(--encre-douce)}
+.reglure{
+  display:flex;justify-content:space-between;font-size:12px;
+  color:var(--encre-pale);margin-top:9px;
+}
+
+/* réglages fins */
+.fins{display:grid;grid-template-columns:repeat(2,1fr);gap:26px 44px;max-width:760px}
+.champ label{display:block;font-size:15px;margin-bottom:9px}
+.champ .valeur{font-family:'Fraunces',serif;font-size:19px;color:var(--grenat)}
+.piste{height:4px;background:var(--papier-creux);border-radius:2px;position:relative;margin-top:14px}
+.piste i{position:absolute;left:0;top:0;bottom:0;background:var(--encre-douce);border-radius:2px}
+.piste::after{
+  content:'';position:absolute;top:50%;width:22px;height:22px;border-radius:50%;
+  background:var(--papier);border:1px solid var(--trait-fort);transform:translate(-50%,-50%);
+  box-shadow:0 1px 2px rgba(26,22,17,.15);
+}
+.piste.p1::after{left:22%}.piste.p1 i{width:22%}
+.piste.p2::after{left:48%}.piste.p2 i{width:48%}
+
+details.avance{border-top:1px solid var(--trait);padding-top:22px;margin-top:6px}
+details.avance summary{
+  cursor:pointer;font-size:15px;color:var(--encre-douce);min-height:44px;
+  display:flex;align-items:center;gap:9px;list-style:none;
+}
+details.avance summary::-webkit-details-marker{display:none}
+details.avance summary::before{content:'+';font-size:18px;color:var(--encre-pale)}
+details.avance[open] summary::before{content:'–'}
+details.avance .dedans{padding:16px 0 4px;font-size:15px;color:var(--encre-douce);max-width:60ch}
+
+/* ---------- chrome de maquette ---------- */
+.chrome{
+  position:fixed;left:50%;transform:translateX(-50%);bottom:26px;z-index:100;
+  display:flex;align-items:center;gap:4px;background:var(--encre);
+  padding:5px;border-radius:999px;box-shadow:0 6px 26px rgba(26,22,17,.28);
+}
+.chrome button{
+  font-family:'Karla',sans-serif;font-size:13px;font-weight:600;letter-spacing:.03em;
+  background:none;border:none;color:#B9AE96;padding:9px 18px;border-radius:999px;cursor:pointer;
+}
+.chrome button.actif{background:var(--papier);color:var(--encre)}
+.etiquette{
+  position:fixed;top:0;left:0;z-index:100;background:var(--grenat);color:#FBF7EF;
+  font-size:10px;letter-spacing:.14em;text-transform:uppercase;padding:5px 12px;font-weight:600;
+}
+[data-vue]{display:none}
+[data-vue].visible{display:block;animation:entree .4s cubic-bezier(.2,.7,.3,1)}
+@keyframes entree{from{opacity:0;transform:translateY(7px)}to{opacity:1;transform:none}}
+@media(max-width:900px){
+  .colonnes{grid-template-columns:1fr;gap:48px}
+  .page{padding:0 28px 130px}
+  .instruments,.fins{grid-template-columns:1fr}
+  .tete h1{font-size:40px}
+}
+</style>
+</head>
+<body>
+<div class="etiquette">Maquette · direction A — Sanctuaire</div>
+
+<!-- ══════════════════ ACCUEIL ══════════════════ -->
+<div data-vue="accueil" class="visible">
+<div class="page">
+  <header class="enseigne">
+    <div class="marque">Asaph<em>.</em></div>
+    <a class="reglages" href="#">Réglages</a>
+  </header>
+
+  <div class="colonnes">
+    <section>
+      <div class="titre-rubrique">
+        <h2 class="serif">Mes chants</h2>
+        <button class="importer"><span>+</span> Importer un chant</button>
+      </div>
+
+      <ul class="index">
+        <li class="chant">
+          <div class="rang mono">01</div>
+          <div>
+            <div class="nom">Grand Dieu</div>
+            <div class="auteur">ICC · 6 instruments séparés</div>
+          </div>
+          <div class="fiche">
+            <span class="pastille">Prêt</span>
+            <span class="mono">88</span>
+            <span class="ton">Gm</span>
+            <span class="mono">5:40</span>
+          </div>
+        </li>
+
+        <li class="chant">
+          <div class="rang mono">02</div>
+          <div>
+            <div class="nom">Amazing Grace</div>
+            <div class="auteur">John Newton · 6 instruments séparés</div>
+          </div>
+          <div class="fiche">
+            <span class="pastille">Prêt</span>
+            <span class="mono">72</span>
+            <span class="ton">G</span>
+            <span class="mono">3:15</span>
+          </div>
+        </li>
+
+        <li class="chant">
+          <div class="rang mono">03</div>
+          <div>
+            <div class="nom">10 000 raisons</div>
+            <div class="auteur">Matt Redman · 6 instruments séparés</div>
+          </div>
+          <div class="fiche">
+            <span class="pastille">Prêt</span>
+            <span class="mono">74</span>
+            <span class="ton">D</span>
+            <span class="mono">5:42</span>
+          </div>
+        </li>
+
+        <li class="chant">
+          <div class="rang mono">04</div>
+          <div>
+            <div class="nom">Way Maker</div>
+            <div class="auteur">Sinach</div>
+          </div>
+          <div class="fiche"><span class="pastille travail">Séparation en cours</span></div>
+          <div class="avancement"><i></i></div>
+          <div class="mot-etat">Il reste environ 4 minutes. Tu peux fermer Asaph, le travail reprendra tout seul.</div>
+        </li>
+
+        <li class="chant">
+          <div class="rang mono">05</div>
+          <div>
+            <div class="nom sans-titre">Sans titre</div>
+            <div class="auteur">Importé le 4 août · <a href="#" style="color:var(--grenat)">donner un nom</a></div>
+          </div>
+          <div class="fiche">
+            <span class="pastille">Prêt</span>
+            <span class="mono">118</span>
+            <span class="ton">C♯</span>
+            <span class="mono">6:38</span>
+          </div>
+        </li>
+
+        <li class="chant">
+          <div class="rang mono">06</div>
+          <div>
+            <div class="nom sans-titre">Sans titre</div>
+            <div class="auteur">Importé le 4 août · <a href="#" style="color:var(--grenat)">donner un nom</a></div>
+          </div>
+          <div class="fiche">
+            <span class="pastille">Prêt</span>
+            <span class="mono">136</span>
+            <span class="ton">Em</span>
+            <span class="mono">6:00</span>
+          </div>
+        </li>
+
+        <li class="chant">
+          <div class="rang mono">07</div>
+          <div>
+            <div class="nom sans-titre">Sans titre</div>
+            <div class="auteur">Importé le 4 août · <a href="#" style="color:var(--grenat)">donner un nom</a></div>
+          </div>
+          <div class="fiche">
+            <span class="pastille">Prêt</span>
+            <span class="mono">118</span>
+            <span class="ton">C♯m</span>
+            <span class="mono">5:45</span>
+          </div>
+        </li>
+
+        <li class="chant">
+          <div class="rang mono">08</div>
+          <div>
+            <div class="nom sans-titre">Sans titre</div>
+            <div class="auteur">Importé le 4 août</div>
+          </div>
+          <div class="fiche"><span class="pastille souci">La séparation a échoué</span></div>
+          <div class="mot-etat">Le fichier s’est arrêté au bout de 8:56. <a href="#">Réessayer</a> · <a href="#">Supprimer</a></div>
+        </li>
+      </ul>
+    </section>
+
+    <aside class="dimanche">
+      <h3 class="serif">Le culte de dimanche</h3>
+      <div class="date">Dimanche 9 août</div>
+      <ol class="ordre">
+        <li><span class="t">Grand Dieu</span><span class="d mono">5:40</span></li>
+        <li><span class="t">10 000 raisons</span><span class="d mono">5:42</span></li>
+        <li><span class="t">Amazing Grace</span><span class="d mono">3:15</span></li>
+      </ol>
+      <button class="ajouter">+ Ajouter un chant</button>
+      <button class="lancer">▶ Lancer le culte</button>
+      <div class="duree-totale mono">3 chants · 14 minutes</div>
+    </aside>
+  </div>
+</div>
+</div>
+
+<!-- ══════════════════ PAGE D'UN CHANT ══════════════════ -->
+<div data-vue="chant">
+<div class="page">
+  <header class="enseigne" style="padding-bottom:16px">
+    <button class="retour">← Mes chants</button>
+    <a class="reglages" href="#">Réglages</a>
+  </header>
+
+  <div class="tete">
+    <div class="capitales">Chant préparé</div>
+    <h1>Grand Dieu</h1>
+    <div class="sous">
+      <span>ICC</span>
+      <span>Tonalité <b>Sol mineur</b></span>
+      <span><b>88</b> battements par minute</span>
+      <span><b>5:40</b></span>
+    </div>
+  </div>
+
+  <section class="bloc">
+    <h2>Quels instruments veux-tu entendre&nbsp;?</h2>
+    <p class="aide">Coupe ce que tu joues ou chantes toi-même. Ce réglage est retenu pour dimanche.</p>
+    <div class="instruments">
+      <div class="instrument coupe">
+        <div><span class="nom-i">Voix</span><span class="role">C’est toi qui chantes</span></div>
+        <span class="etat-i">Coupée</span><div class="bascule"></div>
+      </div>
+      <div class="instrument">
+        <div><span class="nom-i">Batterie</span><span class="role">Personne ne la joue</span></div>
+        <span class="etat-i">On l’entend</span><div class="bascule"></div>
+      </div>
+      <div class="instrument">
+        <div><span class="nom-i">Basse</span><span class="role">Personne ne la joue</span></div>
+        <span class="etat-i">On l’entend</span><div class="bascule"></div>
+      </div>
+      <div class="instrument coupe">
+        <div><span class="nom-i">Guitare</span><span class="role">C’est toi qui la joues</span></div>
+        <span class="etat-i">Coupée</span><div class="bascule"></div>
+      </div>
+      <div class="instrument">
+        <div><span class="nom-i">Piano</span><span class="role">Personne ne le joue</span></div>
+        <span class="etat-i">On l’entend</span><div class="bascule"></div>
+      </div>
+      <div class="instrument">
+        <div><span class="nom-i">Autres</span><span class="role">Cordes, nappes, cuivres</span></div>
+        <span class="etat-i">On l’entend</span><div class="bascule"></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="bloc">
+    <h2>La structure du chant</h2>
+    <p class="aide">Asaph a repéré 10 passages. Dimanche, tu sauteras de l’un à l’autre d’un seul geste. Clique sur un bloc pour l’écouter ou le renommer.</p>
+    <div class="ruban">
+      <div class="c" style="width:1.7%"  title="Couplet"></div>
+      <div class="c" style="width:6.7%"  title="Couplet 2">Couplet</div>
+      <div class="r" style="width:33.0%" title="Refrain">Refrain</div>
+      <div class="c" style="width:1.9%"  title="Couplet 3"></div>
+      <div class="r" style="width:18.0%" title="Refrain 2">Refrain</div>
+      <div class="c" style="width:8.3%"  title="Couplet 4">Couplet</div>
+      <div class="r" style="width:19.9%" title="Refrain 3">Refrain</div>
+      <div class="c" style="width:6.9%"  title="Couplet 5">Couplet</div>
+      <div class="c" style="width:2.1%"  title="Couplet 6"></div>
+      <div class="x" style="width:1.6%"  title="Passage sans nom"></div>
+    </div>
+    <div class="reglure mono"><span>0:00</span><span>1:25</span><span>2:50</span><span>4:15</span><span>5:40</span></div>
+    <p class="aide" style="margin-top:20px">
+      Le troisième bloc dure 1&nbsp;min&nbsp;52 : c’est sans doute plusieurs passages collés.
+      <a href="#" style="color:var(--grenat)">Le découper</a>
+    </p>
+  </section>
+
+  <section class="bloc">
+    <h2>Entrée et sortie</h2>
+    <p class="aide">Le chant monte au début et redescend à la fin, pour ne pas démarrer sec.</p>
+    <div class="fins">
+      <div class="champ">
+        <label>Le son monte pendant <span class="valeur">1,5 s</span></label>
+        <div class="piste p1"><i></i></div>
+      </div>
+      <div class="champ">
+        <label>Le son redescend pendant <span class="valeur">3 s</span></label>
+        <div class="piste p2"><i></i></div>
+      </div>
+    </div>
+  </section>
+
+  <details class="avance">
+    <summary>Réglages avancés</summary>
+    <div class="dedans">
+      Volume de chaque instrument, place à gauche ou à droite, tempo, repères pour les musiciens,
+      modèle de séparation. Rien ici n’est nécessaire pour dimanche.
+    </div>
+  </details>
+</div>
+</div>
+
+<div class="chrome">
+  <button class="actif" data-cible="accueil">Accueil</button>
+  <button data-cible="chant">Un chant</button>
+</div>
+
+<script>
+document.querySelectorAll('.chrome button').forEach(b=>{
+  b.onclick=()=>{
+    document.querySelectorAll('.chrome button').forEach(x=>x.classList.remove('actif'));
+    b.classList.add('actif');
+    document.querySelectorAll('[data-vue]').forEach(v=>v.classList.remove('visible'));
+    document.querySelector('[data-vue="'+b.dataset.cible+'"]').classList.add('visible');
+    scrollTo(0,0);
+  };
+});
+document.querySelectorAll('.instrument').forEach(i=>{
+  i.onclick=()=>{
+    i.classList.toggle('coupe');
+    const e=i.querySelector('.etat-i');
+    e.textContent = i.classList.contains('coupe') ? 'Coupée' : 'On l’entend';
+  };
+});
+document.querySelector('.chant')?.addEventListener('click',()=>{
+  document.querySelector('[data-cible="chant"]').click();
+});
+</script>
+</body>
+</html>

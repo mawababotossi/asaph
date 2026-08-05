@@ -1,5 +1,52 @@
 # Changelog - Asaph
 
+## [non publié] — Lot 8 : pré-vol et garantie dimanche
+
+### 🛟 Ce qui ne doit pas tomber un dimanche matin
+
+#### Pré-vol
+- **Nouveau panneau « Pré-vol »** sur PRÉPARER (bouton dédié dans la barre du
+  haut), et proposé de lui-même au lancement du culte quand une vérification est
+  au rouge — jamais pour une simple réserve.
+- Huit vérifications : chants prêts, **fichiers réellement présents sur le
+  disque**, stems en cache local, sortie audio et son nom, test de son, espace
+  disque, batterie, télécommande.
+- Chaque ligne dit ce qui ne va pas **et** ce qu'il faut faire.
+- Bouton « Tout précharger » quand le cache local est incomplet.
+- **Test de son** : deux secondes de bruit rose à −18 dBFS, vumètre, puis la
+  question « l'avez-vous entendu ? ». Croisée avec le niveau mesuré, la réponse
+  distingue « Asaph ne produit rien » de « la panne est en aval ».
+- `GET /api/preflight` : espace disque et intégrité des stems, vus du serveur.
+
+#### Reprise après crash
+- L'état du culte (chant, position, mixage, volume) est enregistré au plus une
+  fois par seconde pendant la lecture, et à chaque changement qui compte.
+- Au relancement, si l'état a moins de 4 h : « Reprendre *10 000 Reasons* à
+  2:14 ? [Reprendre] [Recommencer] ». La lecture ne repart pas toute seule.
+
+#### Fonctionner serveur arrêté
+- **Service worker** précachant le bundle et `index.html` (5,3 ko gzip). Les
+  stems ne passent pas par lui : c'est le cache OPFS qui s'en charge.
+- **File d'écriture** : mixage, fondus, sections et repères modifiés pendant que
+  le serveur est arrêté sont gardés et renvoyés à son retour, sans doublon.
+
+#### Résilience audio
+- Un contexte audio endormi (veille, appel téléphonique sur iOS) est réveillé
+  automatiquement, et le bandeau le signale.
+- Un changement de sortie — casque débranché, enceinte Bluetooth connectée — est
+  annoncé au lieu de passer inaperçu.
+
+#### Garde-fous
+- Confirmation avant de fermer l'onglet pendant la lecture, ou tant qu'une
+  écriture attend de repartir.
+
+### 📊 Statistiques
+- **385** tests backend (+14), **490** tests frontend (+198), couverture backend
+  **88,5 %**.
+- `asaph/routes/system.py` devient `asaph/routes/health.py` (santé + pré-vol).
+
+---
+
 ## [0.4.0] - 2026-04-13
 
 ### 🎉 Détection de Sections & Navigation Non-Linéaire

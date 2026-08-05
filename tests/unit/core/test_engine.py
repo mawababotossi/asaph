@@ -149,11 +149,13 @@ class TestFindHostPython:
 
 
 def _faux_moteur(settings: Settings, script: str) -> Path:
-    """Installe un faux interpréteur de moteur qui rejoue un script shell."""
+    """Installe un faux interpréteur de moteur, déjà marqué comme installé
+    avec succès — voir `capabilities.ENGINE_READY_MARKER`."""
     binaire = capabilities.engine_dir(settings) / "bin" / "python"
     binaire.parent.mkdir(parents=True, exist_ok=True)
     binaire.write_text(script)
     binaire.chmod(0o755)
+    (binaire.parent.parent / capabilities.ENGINE_READY_MARKER).touch()
     return binaire
 
 
@@ -402,6 +404,36 @@ class TestInstall:
 
         assert not any(e.get("done") for e in evenements)
         assert "error" in evenements[-1]
+
+    async def test_pose_le_marqueur_de_reussite_seulement_au_succes(
+        self, settings_override: Settings, commandes: list[list[str]]
+    ) -> None:
+        """Sans ce marqueur, `engine_python()` déclarerait prêt un environnement
+        dont le `pip install` des paquets n'a pas fini — voir `capabilities.py`."""
+        _faux_moteur(settings_override, "#!/bin/sh\n")
+
+        await self._collecter(settings_override)
+
+        assert capabilities.engine_python(settings_override) is not None
+
+    async def test_ne_pose_pas_le_marqueur_quand_pip_echoue(
+        self, settings_override: Settings, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        appels = {"n": 0}
+
+        async def _second_echoue(commande, sur_ligne):
+            appels["n"] += 1
+            if sur_ligne is not None:
+                await sur_ligne(engine.END_OF_OUTPUT)
+            return 0 if appels["n"] == 1 else 1
+
+        monkeypatch.setattr(engine, "_stream_command", _second_echoue)
+        monkeypatch.setattr(engine, "find_host_python", lambda: "/usr/bin/python3")
+        _faux_moteur(settings_override, "#!/bin/sh\n")
+
+        await self._collecter(settings_override)
+
+        assert capabilities.engine_python(settings_override) is None
 
 
 class TestStreamCommand:

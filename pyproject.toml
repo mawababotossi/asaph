@@ -2,8 +2,9 @@
 requires = ["setuptools>=68.0", "wheel"]
 build-backend = "setuptools.build_meta"
 
-[tool.setuptools]
-packages = ["asaph"]
+[tool.setuptools.packages.find]
+include = ["asaph*"]
+exclude = ["asaph.web*"]
 
 # La version vit dans asaph/__init__.py : l'application et /api/health la
 # lisent là, et une seule source évite qu'elles divergent.
@@ -26,6 +27,10 @@ dependencies = [
     "ffmpeg-python>=0.2",
     "pydantic>=2.0",
     "pydantic-settings>=2.0",
+    # QR code d'appairage de la télécommande (Lot 7). Python pur, sans
+    # dépendance transitive, ~60 ko : le seul moyen d'encoder l'adresse LAN,
+    # que seul le serveur connaît, sans alourdir le bundle du navigateur.
+    "segno>=1.6",
 ]
 
 [project.optional-dependencies]
@@ -37,7 +42,11 @@ separation = [
     "demucs>=4.0",
     "librosa>=0.10",
     "soundfile>=0.12",
-    "audio-separator>=0.17",
+    # L'extra [cpu] : `audio-separator` laisse le choix du backend ONNX à
+    # l'installateur (cpu / gpu / dml) et n'en déclare aucun par défaut. Sans
+    # lui, le paquet s'installe mais `import audio_separator.separator` lève
+    # ModuleNotFoundError: onnxruntime — au milieu d'une séparation.
+    "audio-separator[cpu]>=0.17",
 ]
 # Construction de l'exécutable double-clic (packaging/asaph.spec).
 packaging = [

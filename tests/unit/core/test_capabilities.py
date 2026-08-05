@@ -34,8 +34,10 @@ def avec_moteur_inprocess(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(capabilities, "SEPARATION_MODULES", ("json", "pathlib"))
 
 
-def _make_engine_venv(settings: Settings) -> Path:
-    """Crée la coquille d'un environnement dédié : juste son interpréteur."""
+def _make_engine_venv(settings: Settings, *, pret: bool = True) -> Path:
+    """Crée la coquille d'un environnement dédié : son interpréteur, et le
+    marqueur d'installation réussie sauf si `pret` est faux — le cas d'une
+    installation interrompue avant la fin du téléchargement des paquets."""
     root = capabilities.engine_dir(settings)
     binaire = (
         root / "Scripts" / "python.exe"
@@ -44,6 +46,8 @@ def _make_engine_venv(settings: Settings) -> Path:
     )
     binaire.parent.mkdir(parents=True, exist_ok=True)
     binaire.touch()
+    if pret:
+        (root / capabilities.ENGINE_READY_MARKER).touch()
     return binaire
 
 
@@ -87,8 +91,18 @@ class TestMoteurDedie:
     def test_un_repertoire_sans_interpreteur_ne_compte_pas(
         self, settings_override: Settings
     ) -> None:
-        """Une installation interrompue laisse le dossier mais pas le binaire."""
+        """Une installation interrompue tôt laisse le dossier mais pas le binaire."""
         capabilities.engine_dir(settings_override).mkdir(parents=True)
+
+        assert capabilities.engine_python(settings_override) is None
+
+    def test_un_interpreteur_sans_marqueur_ne_compte_pas(
+        self, settings_override: Settings
+    ) -> None:
+        """Le binaire existe dès la création du venv, avant le `pip install` des
+        paquets : une installation interrompue en cours de téléchargement ne
+        doit pas être prise pour un moteur utilisable."""
+        _make_engine_venv(settings_override, pret=False)
 
         assert capabilities.engine_python(settings_override) is None
 

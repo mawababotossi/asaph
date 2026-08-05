@@ -45,13 +45,15 @@ export function GeneralTab({
       <SectionTitle>Navigation</SectionTitle>
       <Field
         label="Saut entre sections"
-        hint="Ce qui se passe quand on touche une autre section pendant la lecture"
+        hint="Ce qui se passe quand on touche une autre section pendant la lecture. Les deux modes rythmiques demandent une grille détectée ; sans elle, le saut est immédiat."
       >
         <Select
           value={settings.section_nav_mode ?? 'finish_first'}
           onChange={(v) => updateSetting('section_nav_mode', v as SectionNavMode)}
           options={[
             { value: 'finish_first', label: 'Finir la section en cours' },
+            { value: 'next_bar', label: 'À la prochaine mesure' },
+            { value: 'next_beat', label: 'Au prochain temps' },
             { value: 'immediate', label: 'Saut immédiat' },
           ]}
         />

@@ -32,6 +32,15 @@ export const DEFAULT_SETTINGS: AppSettings = {
 
   // Navigation
   section_nav_mode: 'finish_first',
+
+  // Chargement
+  preload_mode: 'auto',
+  keep_source_wav: false,
+
+  // Télécommande — JSON `{ "note:1:36": "section_suivante" }`, vide par défaut.
+  // Sérialisé en chaîne parce que les réglages sont un dictionnaire de chaînes,
+  // et qu'un mapping n'a pas de forme fixe : il dépend du pédalier branché.
+  midi_mappings: '',
 }
 
 export interface SettingsSlice {

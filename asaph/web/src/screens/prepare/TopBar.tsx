@@ -1,12 +1,16 @@
 import { usePlayerStore } from "../../store/playerStore"
 import { Button } from "../../components/ui/button"
-import { Play, Pause, SkipBack, SkipForward, Settings, ListMusic } from "lucide-react"
+import { Play, Pause, SkipBack, SkipForward, Settings, ClipboardCheck } from "lucide-react"
 import { useCallback, useState } from "react"
 import { useLocation } from "wouter"
+import { doitSInterposer } from "../../store/preflight"
+import { BeatGridEditor } from "./BeatGridEditor"
+import { PreflightPanel } from "./PreflightPanel"
 import { SectionEditor } from "./SectionEditor"
 import { SectionNavControls } from "./SectionNavControls"
 import { SettingsPanel } from "./settings/SettingsPanel"
-    
+
+const FOCUS_RING = "focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d946ef]"
 
 function formatTime(seconds: number) {
   const mins = Math.floor(seconds / 60)
@@ -43,6 +47,10 @@ export function TopBar() {
 
   const [editorOpen, setEditorOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [grilleOuverte, setGrilleOuverte] = useState(false)
+
+  const beatGrid = usePlayerStore(state => state.beatGrid)
+  const tempoDeReference = beatGrid?.bpm ?? songBpm
 
   const fadeInDuration = usePlayerStore(state => state.fadeInDuration)
   const fadeOutDuration = usePlayerStore(state => state.fadeOutDuration)
@@ -60,6 +68,8 @@ export function TopBar() {
   const songs = usePlayerStore(state => state.songs)
   const currentSongId = usePlayerStore(state => state.currentSongId)
   const loadSong = usePlayerStore(state => state.loadSong)
+  const lancerLePrevol = usePlayerStore(state => state.lancerLePrevol)
+  const [prevolOuvert, setPrevolOuvert] = useState(false)
   const [, naviguer] = useLocation()
 
   /**
@@ -69,12 +79,30 @@ export function TopBar() {
    * bascule : c'est ce qui met la mise en route à deux clics — celui-ci, puis
    * PLAY sur l'écran de scène.
    */
-  const lancerLeCulte = () => {
+  const allerSurScene = () => {
     if (!currentSongId) {
       const premier = songs.find(s => s.status === 'ready')
       if (premier) void loadSong(premier)
     }
+    setPrevolOuvert(false)
     naviguer('/play')
+  }
+
+  /**
+   * Le pré-vol s'interpose, mais seulement quand il a quelque chose à dire.
+   *
+   * Sur un problème réel — un chant amputé d'un stem, un moteur audio
+   * endormi — le panneau s'ouvre avant la bascule. Sur une simple réserve, il
+   * ne se montre pas : un écran qui s'ouvre chaque dimanche pour signaler une
+   * batterie à 48 % devient un écran qu'on ferme sans lire, et le jour où il
+   * aurait eu quelque chose d'important à dire, on le fermerait pareil.
+   */
+  const lancerLeCulte = async () => {
+    if (doitSInterposer(await lancerLePrevol())) {
+      setPrevolOuvert(true)
+      return
+    }
+    allerSurScene()
   }
 
   return (
@@ -87,18 +115,31 @@ export function TopBar() {
           <button
             onClick={() => setTempoAdjustment(tempoAdjustment - 0.05)}
             disabled={!isReady}
-            className="w-4 h-4 flex items-center justify-center text-[#9ca3af] hover:text-[#d1d5db] hover:bg-white/10 rounded-sm text-xs"
+            className={`w-4 h-4 flex items-center justify-center text-[#9ca3af] hover:text-[#d1d5db] hover:bg-white/10 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent rounded-sm text-xs transition-colors ${FOCUS_RING}`}
             title="Ralentir"
           >
             −
           </button>
-          <div
-            className="flex flex-col items-center justify-center cursor-pointer"
+          {/* La mesure n'est plus décorative : elle vient de la grille détectée,
+              et un clic ouvre de quoi la corriger. Un point ambre signale une
+              grille posée à la main — donc à ne pas redétecter par mégarde. */}
+          <button
+            onClick={() => setGrilleOuverte(!grilleOuverte)}
             onDoubleClick={resetTempo}
-            title={`${Math.round((tempoAdjustment - 1) * 100)}% vs original — double-clic pour réinit`}
+            disabled={!isReady}
+            className={`flex flex-col items-center justify-center rounded-sm px-1 disabled:cursor-not-allowed ${FOCUS_RING}`}
+            title={
+              beatGrid
+                ? `${beatGrid.timeSignature}/4 · ${Math.round((tempoAdjustment - 1) * 100)}% vs original — clic pour la grille, double-clic pour réinit`
+                : 'Aucune grille rythmique — clic pour en poser une'
+            }
           >
+            {/* Le tempo de la grille prime sur celui de l'analyse : c'est
+                celui qui quantifie réellement les sauts, et les deux peuvent
+                diverger de 10 % sur du worship. Afficher un nombre que rien ne
+                vérifie serait une commodité trompeuse. */}
             <span className="text-[#d1d5db] text-xs font-bold leading-none">
-              {isReady && songBpm ? Math.round(songBpm * tempoAdjustment) : '--'}
+              {isReady && tempoDeReference ? Math.round(tempoDeReference * tempoAdjustment) : '--'}
             </span>
             <div className="w-full h-px bg-[#404040] my-0.5" />
             {tempoAdjustment !== 1 ? (
@@ -106,13 +147,19 @@ export function TopBar() {
                 {tempoAdjustment > 1 ? '+' : ''}{Math.round((tempoAdjustment - 1) * 100)}%
               </span>
             ) : (
-              <span className="text-[#9ca3af] text-[10px] font-mono leading-none">4/4</span>
+              <span
+                className={`text-[10px] font-mono leading-none ${
+                  beatGrid ? 'text-[#9ca3af]' : 'text-[#6b7280] line-through'
+                }`}
+              >
+                {beatGrid ? `${beatGrid.timeSignature}/4` : '4/4'}
+              </span>
             )}
-          </div>
+          </button>
           <button
             onClick={() => setTempoAdjustment(tempoAdjustment + 0.05)}
             disabled={!isReady}
-            className="w-4 h-4 flex items-center justify-center text-[#9ca3af] hover:text-[#d1d5db] hover:bg-white/10 rounded-sm text-xs"
+            className={`w-4 h-4 flex items-center justify-center text-[#9ca3af] hover:text-[#d1d5db] hover:bg-white/10 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent rounded-sm text-xs transition-colors ${FOCUS_RING}`}
             title="Accélérer"
           >
             +
@@ -143,7 +190,7 @@ export function TopBar() {
               value={fadeInDuration}
               onChange={handleFadeChange(setFadeIn)}
               disabled={!isReady}
-              className="w-10 h-5 text-center text-[10px] font-mono bg-[#1e1e1e] text-[#d1d5db] rounded-sm border-none outline-none focus:ring-1 focus:ring-[#10b981]/50 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+              className="w-10 h-5 text-center text-[10px] font-mono bg-[#1e1e1e] text-[#d1d5db] rounded-sm border-none outline-none focus:ring-1 focus:ring-[#10b981]/50 disabled:opacity-40 disabled:cursor-not-allowed [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
             />
           </div>
           <div className="flex flex-col items-center">
@@ -156,7 +203,7 @@ export function TopBar() {
               value={fadeOutDuration}
               onChange={handleFadeChange(setFadeOut)}
               disabled={!isReady}
-              className="w-10 h-5 text-center text-[10px] font-mono bg-[#1e1e1e] text-[#d1d5db] rounded-sm border-none outline-none focus:ring-1 focus:ring-[#10b981]/50 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+              className="w-10 h-5 text-center text-[10px] font-mono bg-[#1e1e1e] text-[#d1d5db] rounded-sm border-none outline-none focus:ring-1 focus:ring-[#10b981]/50 disabled:opacity-40 disabled:cursor-not-allowed [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
             />
           </div>
         </div>
@@ -164,7 +211,7 @@ export function TopBar() {
         {/* PAD Toggle */}
         <button
           onClick={togglePad}
-          className={`text-xs font-bold px-4 py-1.5 rounded-sm transition-colors h-8 ml-1 ${
+          className={`text-xs font-bold px-4 py-1.5 rounded-sm transition-colors h-8 ml-1 ${FOCUS_RING} ${
             padEnabled
               ? 'bg-[#10b981] text-white animate-pulse'
               : 'bg-[#3a3a3a] hover:bg-[#4a4a4a] text-[#9ca3af]'
@@ -193,7 +240,7 @@ export function TopBar() {
           </Button>
           <button
             onClick={toggleAutoplay}
-            className={`ml-2 px-2 py-1 text-[10px] font-bold rounded-sm transition-colors ${autoplay ? 'bg-[#10b981] text-white' : 'bg-[#3a3a3a] text-[#9ca3af]'}`}
+            className={`ml-2 px-2 py-1 text-[10px] font-bold rounded-sm transition-colors ${FOCUS_RING} ${autoplay ? 'bg-[#10b981] text-white' : 'bg-[#3a3a3a] text-[#9ca3af]'}`}
           >
             AUTO
           </button>
@@ -208,23 +255,27 @@ export function TopBar() {
 
         {/* Bascule vers l'écran de scène */}
         <button
-          onClick={lancerLeCulte}
-          className="h-8 px-4 rounded-sm text-xs font-bold tracking-widest bg-[#10b981] text-black hover:bg-[#34d399] transition-colors shadow-lg shrink-0"
+          onClick={() => void lancerLeCulte()}
+          className={`h-8 px-4 rounded-sm text-xs font-bold tracking-widest bg-[#10b981] text-black hover:bg-[#34d399] transition-colors shadow-lg shrink-0 ${FOCUS_RING}`}
         >
           ▶ LANCER LE CULTE
         </button>
 
-        {/* Placeholder: Click Volume Triangle */}
-        <div className="w-10 h-8 flex items-center justify-center bg-[#3a3a3a] rounded-sm cursor-pointer hover:bg-[#4a4a4a] transition-colors">
-            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-                <path d="M4 20L20 4V20H4Z" stroke="#9ca3af" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
-            </svg>
-        </div>
+        {/* Le pré-vol à la demande : la même liste, mais consultée avant que
+            l'urgence s'en mêle. */}
+        <button
+          onClick={() => setPrevolOuvert(true)}
+          aria-label="Pré-vol"
+          className={`h-8 w-8 flex items-center justify-center rounded-sm bg-[#3a3a3a] hover:bg-[#4a4a4a] text-[#9ca3af] hover:text-[#d1d5db] transition-colors ${FOCUS_RING}`}
+          title="Pré-vol"
+        >
+          <ClipboardCheck className="h-4 w-4" />
+        </button>
 
         {/* CUES Toggle */}
         <button
           onClick={toggleCues}
-          className={`text-xs font-bold px-4 py-1.5 rounded-sm transition-colors h-8 ${
+          className={`text-xs font-bold px-4 py-1.5 rounded-sm transition-colors h-8 ${FOCUS_RING} ${
             cuesEnabled
               ? 'bg-[#d946ef] text-white'
               : 'bg-[#3a3a3a] hover:bg-[#4a4a4a] text-[#9ca3af]'
@@ -239,46 +290,43 @@ export function TopBar() {
           <button
             onClick={() => setEditorOpen(!editorOpen)}
             disabled={!isReady}
-            className={`h-8 px-3 rounded-sm text-xs font-semibold transition-colors ${editorOpen ? 'bg-[#3b82f6] text-white shadow' : 'bg-[#3a3a3a] hover:bg-[#4a4a4a] text-[#9ca3af]'}`}
+            className={`h-8 px-3 rounded-sm text-xs font-semibold transition-colors disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-[#3a3a3a] ${FOCUS_RING} ${editorOpen ? 'bg-[#3b82f6] text-white shadow' : 'bg-[#3a3a3a] hover:bg-[#4a4a4a] text-[#9ca3af]'}`}
           >
             EDIT SONG
           </button>
           {editorOpen && <SectionEditor onClose={() => setEditorOpen(false)} />}
         </div>
 
-        {/* Placeholder: Setlist / Menu */}
-        <div className="flex items-center gap-1 bg-[#3a3a3a] rounded-sm h-8 px-1">
-           <button className="h-6 w-8 flex items-center justify-center rounded-sm hover:bg-white/10 text-[#9ca3af]">
-             <ListMusic className="h-4 w-4" />
-           </button>
-           <div className="w-px h-4 bg-[#404040]" />
-           <button
-             onClick={() => setSettingsOpen(true)}
-             className="h-6 w-8 flex items-center justify-center rounded-sm hover:bg-white/10 text-[#9ca3af]"
-             title="Paramètres"
-           >
-             <Settings className="h-4 w-4" />
-           </button>
-        </div>
+        <button
+          onClick={() => setSettingsOpen(true)}
+          className={`h-8 w-8 flex items-center justify-center rounded-sm bg-[#3a3a3a] hover:bg-[#4a4a4a] text-[#9ca3af] hover:text-[#d1d5db] transition-colors ${FOCUS_RING}`}
+          title="Paramètres"
+        >
+          <Settings className="h-4 w-4" />
+        </button>
 
         {/* Real App Tab switcher (moved to far right for Asaph specific ux) */}
         <div className="flex bg-[#1e1e1e] rounded-sm p-0.5 ml-2">
           <button
             onClick={() => setActiveTab('player')}
-            className={`px-3 py-1 text-xs font-semibold rounded-sm transition-all ${activeTab === 'player' ? 'bg-[#3b82f6] text-white shadow' : 'text-[#9ca3af] hover:text-[#d1d5db]'}`}
+            className={`px-3 py-1 text-xs font-semibold rounded-sm transition-colors ${FOCUS_RING} ${activeTab === 'player' ? 'bg-[#3b82f6] text-white shadow' : 'text-[#9ca3af] hover:text-[#d1d5db]'}`}
           >
             NAV
           </button>
           <button
             onClick={() => setActiveTab('library')}
-            className={`px-3 py-1 text-xs font-semibold rounded-sm transition-all ${activeTab === 'library' ? 'bg-[#3b82f6] text-white shadow' : 'text-[#9ca3af] hover:text-[#d1d5db]'}`}
+            className={`px-3 py-1 text-xs font-semibold rounded-sm transition-colors ${FOCUS_RING} ${activeTab === 'library' ? 'bg-[#3b82f6] text-white shadow' : 'text-[#9ca3af] hover:text-[#d1d5db]'}`}
           >
             LIB
           </button>
         </div>
       </div>
 
+      {grilleOuverte && <BeatGridEditor onClose={() => setGrilleOuverte(false)} />}
       {settingsOpen && <SettingsPanel onClose={() => setSettingsOpen(false)} />}
+      {prevolOuvert && (
+        <PreflightPanel onClose={() => setPrevolOuvert(false)} onLancer={allerSurScene} />
+      )}
     </header>
   )
 }

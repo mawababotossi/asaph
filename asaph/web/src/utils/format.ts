@@ -1,3 +1,20 @@
+import type { SongStatus } from '../types'
+
+/**
+ * Libellés français des étapes de séparation, affichés à l'identique dans la
+ * liste et le panneau de détails — un chant en cours ne doit pas montrer deux
+ * mots différents pour le même état selon l'endroit où on le regarde.
+ */
+const SONG_STATUS_LABELS: Partial<Record<SongStatus, string>> = {
+  importing: 'Import',
+  separating: 'Séparation',
+  analyzing: 'Analyse',
+}
+
+export function songStatusLabel(status: SongStatus): string {
+  return SONG_STATUS_LABELS[status] ?? status
+}
+
 /**
  * Format duration in seconds to MM:SS format
  */

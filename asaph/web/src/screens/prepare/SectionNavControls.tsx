@@ -1,6 +1,8 @@
 import { SkipBack, SkipForward, Repeat } from 'lucide-react'
 import { usePlayerStore } from '../../store/playerStore'
-import { useEffect } from 'react'
+import { useCallback, useEffect } from 'react'
+
+const FOCUS_RING = "focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d946ef]"
 
 export function SectionNavControls() {
   const sections = usePlayerStore(state => state.currentSongSections)
@@ -9,30 +11,33 @@ export function SectionNavControls() {
   const seekToSection = usePlayerStore(state => state.seekToSection)
   const toggleLoop = usePlayerStore(state => state.toggleLoop)
   const isReady = usePlayerStore(state => state.isReady)
+  const queuedSectionId = usePlayerStore(state => state.queuedSectionId)
+  const beatsUntilJump = usePlayerStore(state => state.beatsUntilJump)
 
   // Find current section index
   const currentIndex = sections.findIndex(s => s.id === activeSectionId)
   const currentSection = currentIndex >= 0 ? sections[currentIndex] : null
+  const queuedSection = sections.find(s => s.id === queuedSectionId) ?? null
   const canGoPrevious = currentIndex > 0
   const canGoNext = currentIndex < sections.length - 1
 
-  const handlePrevious = () => {
+  const handlePrevious = useCallback(() => {
     if (!canGoPrevious) return
     seekToSection(sections[currentIndex - 1].id)
-  }
+  }, [canGoPrevious, sections, currentIndex, seekToSection])
 
-  const handleNext = () => {
+  const handleNext = useCallback(() => {
     if (!canGoNext) return
     seekToSection(sections[currentIndex + 1].id)
-  }
+  }, [canGoNext, sections, currentIndex, seekToSection])
 
-  const handleLoop = () => {
+  const handleLoop = useCallback(() => {
     if (!currentSection) {
       // TODO: Show toast "Select a section first"
       return
     }
     toggleLoop()
-  }
+  }, [currentSection, toggleLoop])
 
   // Keyboard shortcuts
   useEffect(() => {
@@ -61,7 +66,7 @@ export function SectionNavControls() {
 
     window.addEventListener('keydown', handleKey)
     return () => window.removeEventListener('keydown', handleKey)
-  }, [currentIndex, sections, currentSection])
+  }, [handlePrevious, handleNext, handleLoop])
 
   if (!isReady || sections.length === 0) {
     return null
@@ -73,7 +78,8 @@ export function SectionNavControls() {
       <button
         onClick={handlePrevious}
         disabled={!canGoPrevious}
-        className="h-6 w-6 bg-[#3a3a3a] hover:bg-[#4a4a4a] disabled:bg-[#2a2a2a] disabled:text-[#6b7280] disabled:cursor-not-allowed text-[#d1d5db] rounded-sm transition-colors flex items-center justify-center"
+        aria-label="Previous Section"
+        className={`h-6 w-6 bg-[#3a3a3a] hover:bg-[#4a4a4a] disabled:bg-[#2a2a2a] disabled:text-[#6b7280] disabled:cursor-not-allowed text-[#d1d5db] rounded-sm transition-colors flex items-center justify-center ${FOCUS_RING}`}
         title="Previous Section ([)"
       >
         <SkipBack className="w-3 h-3" />
@@ -83,7 +89,8 @@ export function SectionNavControls() {
       <button
         onClick={handleLoop}
         disabled={!currentSection}
-        className={`h-6 px-2 rounded-sm transition-all flex items-center justify-center gap-1 ${
+        aria-label="Loop Section"
+        className={`h-6 px-2 rounded-sm transition-all flex items-center justify-center gap-1 ${FOCUS_RING} ${
           isLooping
             ? 'bg-[#d946ef] text-white shadow-[0_0_8px_rgba(217,70,239,0.5)]'
             : 'bg-[#3a3a3a] hover:bg-[#4a4a4a] disabled:bg-[#2a2a2a] text-[#d1d5db] disabled:text-[#6b7280] disabled:cursor-not-allowed'
@@ -98,11 +105,29 @@ export function SectionNavControls() {
       <button
         onClick={handleNext}
         disabled={!canGoNext}
-        className="h-6 w-6 bg-[#3a3a3a] hover:bg-[#4a4a4a] disabled:bg-[#2a2a2a] disabled:text-[#6b7280] disabled:cursor-not-allowed text-[#d1d5db] rounded-sm transition-colors flex items-center justify-center"
+        aria-label="Next Section"
+        className={`h-6 w-6 bg-[#3a3a3a] hover:bg-[#4a4a4a] disabled:bg-[#2a2a2a] disabled:text-[#6b7280] disabled:cursor-not-allowed text-[#d1d5db] rounded-sm transition-colors flex items-center justify-center ${FOCUS_RING}`}
         title="Next Section (])"
       >
         <SkipForward className="w-3 h-3" />
       </button>
+
+      {/* Saut armé : la même information que sur l'écran de scène, en plus
+          discret. En préparation on la lit ; en culte on la voit du fond. */}
+      {queuedSection && (
+        <div className="ml-2 px-2 py-0.5 bg-[#fbbf24]/15 border border-[#fbbf24]/40 rounded-sm flex items-center gap-1.5 animate-pulse">
+          <span className="text-[9px] font-bold text-[#fbbf24] uppercase tracking-wider">
+            {queuedSection.label}
+          </span>
+          <span className="text-[9px] font-mono text-[#fbbf24]/80">
+            {beatsUntilJump !== null
+              ? beatsUntilJump > 0
+                ? `dans ${beatsUntilJump}`
+                : 'maintenant'
+              : 'en attente'}
+          </span>
+        </div>
+      )}
 
       {/* Current Section Indicator */}
       {currentSection && (

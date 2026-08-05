@@ -17,7 +17,7 @@ import json
 import logging
 from collections.abc import AsyncIterator
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
 from ..config import get_settings
@@ -53,7 +53,7 @@ async def engine_status() -> dict:
 
 
 @router.post("/install")
-async def install_engine() -> StreamingResponse:
+async def install_engine(request: Request) -> StreamingResponse:
     """Installe le moteur, en diffusant sa progression en SSE."""
     if _installation.locked():
         raise HTTPException(status_code=409, detail="Une installation est déjà en cours.")
@@ -63,6 +63,12 @@ async def install_engine() -> StreamingResponse:
             try:
                 async for evenement in engine.install():
                     yield f"data: {json.dumps(evenement)}\n\n"
+                    if evenement.get("done"):
+                        # Le moteur vient de devenir disponible : sans ceci,
+                        # la file d'import resterait muette jusqu'au prochain
+                        # démarrage du serveur (WorkerSupervisor ne se relance
+                        # pas de lui-même).
+                        request.app.state.worker.start()
             except Exception as exc:  # noqa: BLE001
                 # Le flux est déjà commencé : on ne peut plus renvoyer de code
                 # d'erreur HTTP, seulement un dernier événement lisible.

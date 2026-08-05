@@ -45,7 +45,7 @@ export function CueEditor() {
   return (
     <div className="border-t border-white/5">
       <button
-        className="w-full flex items-center justify-between px-4 py-2 text-xs text-white/50 hover:text-white/70 hover:bg-white/[0.02] transition-colors"
+        className="w-full flex items-center justify-between px-4 py-2 text-xs text-white/50 hover:text-white/70 hover:bg-white/[0.02] transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
         onClick={() => setIsOpen(!isOpen)}
       >
         <span>Cues additionnels ({cues.length})</span>
@@ -55,7 +55,7 @@ export function CueEditor() {
       {isOpen && (
         <div className="px-4 pb-3 space-y-2">
           <button
-            className="flex items-center gap-1.5 text-xs text-primary hover:text-primary/80 transition-colors"
+            className="flex items-center gap-1.5 text-xs text-primary hover:text-primary/80 transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring rounded-sm"
             onClick={handleAdd}
           >
             <Plus size={12} />
@@ -63,7 +63,9 @@ export function CueEditor() {
           </button>
 
           {cues.length === 0 && (
-            <p className="text-xs text-white/20 italic">Aucun cue</p>
+            <p className="text-xs text-white/40 bg-white/[0.02] border border-dashed border-white/10 rounded-md px-3 py-2 text-center">
+              Aucun cue pour ce chant — utilisez « Ajouter » ci-dessus pour en placer un à l'instant courant.
+            </p>
           )}
 
           {cues.map(cue => (

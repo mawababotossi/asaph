@@ -1,0 +1,502 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Asaph — Direction C · Pupitre</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=Saira+Condensed:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+:root{
+  --noir:#0A0A0B;
+  --noir-2:#131315;
+  --noir-3:#1C1C1F;
+  --blanc:#FAFAF7;
+  --gris:#78787C;
+  --gris-fonce:#2C2C30;
+  --jaune:#FFD400;
+  --vert:#2BD98A;
+  --rouge:#FF4A32;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html{-webkit-font-smoothing:antialiased}
+body{
+  background:var(--noir);color:var(--blanc);
+  font-family:'IBM Plex Sans',ui-sans-serif,sans-serif;font-size:16px;line-height:1.5;
+  min-height:100vh;padding-bottom:132px;
+}
+.cond{font-family:'Saira Condensed',ui-sans-serif,sans-serif}
+.mono{font-variant-numeric:tabular-nums}
+.micro{
+  font-family:'Saira Condensed',sans-serif;font-size:12px;font-weight:600;
+  letter-spacing:.22em;text-transform:uppercase;color:var(--gris);
+}
+
+/* ─────── bandeau haut ─────── */
+.haut{
+  display:flex;align-items:center;justify-content:space-between;
+  padding:20px 40px;border-bottom:2px solid var(--blanc);
+}
+.logo{
+  font-family:'Saira Condensed',sans-serif;font-size:30px;font-weight:800;
+  letter-spacing:.04em;text-transform:uppercase;line-height:1;
+}
+.logo span{color:var(--jaune)}
+.haut nav{display:flex;gap:6px}
+.onglet{
+  font-family:'Saira Condensed',sans-serif;font-size:15px;font-weight:600;letter-spacing:.12em;
+  text-transform:uppercase;background:none;border:none;color:var(--gris);cursor:pointer;
+  padding:12px 18px;min-height:46px;
+}
+.onglet.actif{color:var(--noir);background:var(--blanc)}
+.onglet:not(.actif):hover{color:var(--blanc)}
+
+.zone{padding:0 40px}
+
+/* ─────── titre de page ─────── */
+.bandeau-titre{
+  display:flex;align-items:flex-end;justify-content:space-between;gap:24px;
+  padding:34px 0 20px;border-bottom:2px solid var(--blanc);
+}
+.bandeau-titre h1{
+  font-family:'Saira Condensed',sans-serif;font-size:64px;font-weight:800;
+  text-transform:uppercase;letter-spacing:.005em;line-height:.9;
+}
+.bandeau-titre .cpt{font-size:14px;color:var(--gris);padding-bottom:6px}
+.action{
+  font-family:'Saira Condensed',sans-serif;font-size:17px;font-weight:700;letter-spacing:.1em;
+  text-transform:uppercase;background:var(--jaune);color:var(--noir);border:none;cursor:pointer;
+  padding:15px 26px;min-height:52px;transition:background .15s,transform .15s;
+}
+.action:hover{background:#FFE14D;transform:translate(-2px,-2px);box-shadow:4px 4px 0 rgba(255,212,0,.32)}
+
+/* ─────── index des chants ─────── */
+.index{list-style:none}
+.rang{
+  display:grid;grid-template-columns:70px 1fr 108px 66px 78px 150px;
+  align-items:center;gap:20px;padding:0 4px;min-height:88px;
+  border-bottom:1px solid var(--gris-fonce);cursor:pointer;position:relative;
+  transition:background .14s;
+}
+.rang:hover{background:var(--noir-2)}
+.rang:hover .num{color:var(--jaune)}
+.rang::after{
+  content:'';position:absolute;left:0;top:0;bottom:0;width:0;background:var(--jaune);transition:width .14s;
+}
+.rang:hover::after{width:4px}
+.num{
+  font-family:'Saira Condensed',sans-serif;font-size:34px;font-weight:700;color:var(--gris-fonce);
+  line-height:1;transition:color .14s;
+}
+.titre{font-family:'Saira Condensed',sans-serif;font-size:28px;font-weight:600;line-height:1.05;letter-spacing:.005em}
+.titre.vide{font-weight:400;color:var(--gris);font-style:italic;font-size:24px}
+.par{font-size:13px;color:var(--gris);margin-top:2px}
+.par a{color:var(--jaune);text-decoration:none;border-bottom:1px solid rgba(255,212,0,.4)}
+.don{font-family:'Saira Condensed',sans-serif;font-size:24px;font-weight:600;text-align:right}
+.don small{display:block;font-family:'IBM Plex Sans',sans-serif;font-size:10px;font-weight:500;letter-spacing:.16em;color:var(--gris);text-transform:uppercase;margin-top:1px}
+.etat{
+  font-family:'Saira Condensed',sans-serif;font-size:14px;font-weight:700;letter-spacing:.12em;
+  text-transform:uppercase;display:flex;align-items:center;gap:9px;justify-content:flex-end;
+}
+.etat.ok{color:var(--vert)}
+.etat.att{color:var(--jaune)}
+.etat.ko{color:var(--rouge)}
+.etat b{width:9px;height:9px;background:currentColor;display:block}
+.etat.att b{animation:cli 1.1s steps(1) infinite}
+@keyframes cli{0%,49%{opacity:1}50%,100%{opacity:.15}}
+.sous-ligne{
+  grid-column:2/-1;padding-bottom:16px;margin-top:-8px;
+  font-size:13px;color:var(--gris);
+}
+.sous-ligne a{color:var(--jaune)}
+.barre{height:4px;background:var(--gris-fonce);margin-bottom:9px;max-width:340px}
+.barre i{display:block;height:100%;width:67%;background:var(--jaune)}
+.rang.deux-lignes{grid-template-rows:auto auto;align-items:start;padding-top:20px}
+.rang.deux-lignes .num,.rang.deux-lignes .titre-bloc,.rang.deux-lignes .etat{padding-top:2px}
+
+/* ─────── bandeau du dimanche, en bas ─────── */
+.pupitre{
+  position:fixed;left:0;right:0;bottom:0;z-index:40;
+  background:var(--noir-2);border-top:2px solid var(--blanc);
+  display:flex;align-items:stretch;
+}
+.pupitre .quoi{
+  padding:14px 24px 14px 40px;border-right:1px solid var(--gris-fonce);
+  display:flex;flex-direction:column;justify-content:center;min-width:210px;
+}
+.pupitre .quoi .t{font-family:'Saira Condensed',sans-serif;font-size:22px;font-weight:700;text-transform:uppercase;letter-spacing:.03em;line-height:1}
+.pupitre .quoi .d{font-size:12px;color:var(--gris);margin-top:4px}
+.pupitre .liste{display:flex;flex:1;overflow-x:auto}
+.tick{
+  display:flex;align-items:center;gap:12px;padding:0 22px;border-right:1px solid var(--gris-fonce);
+  white-space:nowrap;cursor:grab;transition:background .14s;
+}
+.tick:hover{background:var(--noir-3)}
+.tick .o{font-family:'Saira Condensed',sans-serif;font-size:22px;font-weight:700;color:var(--jaune);line-height:1}
+.tick .n{font-size:15px;font-weight:500}
+.tick .l{font-size:12px;color:var(--gris)}
+.tick.ajout{color:var(--gris);font-size:14px;border-right:none}
+.tick.ajout:hover{color:var(--jaune)}
+.pupitre .go{
+  background:var(--jaune);color:var(--noir);border:none;cursor:pointer;
+  font-family:'Saira Condensed',sans-serif;font-size:24px;font-weight:800;letter-spacing:.1em;
+  text-transform:uppercase;padding:0 42px;min-height:88px;
+  display:flex;align-items:center;gap:12px;transition:background .15s;
+}
+.pupitre .go:hover{background:#FFE14D}
+
+/* ═════════ PAGE D'UN CHANT ═════════ */
+.fil{
+  display:flex;align-items:center;gap:14px;padding:22px 0 0;
+}
+.fil button{
+  background:none;border:2px solid var(--gris-fonce);color:var(--blanc);cursor:pointer;
+  font-family:'Saira Condensed',sans-serif;font-size:15px;font-weight:600;letter-spacing:.1em;
+  text-transform:uppercase;padding:12px 18px;min-height:46px;
+}
+.fil button:hover{border-color:var(--jaune);color:var(--jaune)}
+
+.plaque{padding:26px 0 28px;border-bottom:2px solid var(--blanc)}
+.plaque h1{
+  font-family:'Saira Condensed',sans-serif;font-size:92px;font-weight:800;text-transform:uppercase;
+  line-height:.86;letter-spacing:-.005em;
+}
+.chiffres{display:flex;gap:0;margin-top:26px;border-top:1px solid var(--gris-fonce)}
+.chiffre{padding:16px 30px 14px 0;margin-right:30px;border-right:1px solid var(--gris-fonce)}
+.chiffre:last-child{border-right:none}
+.chiffre .v{font-family:'Saira Condensed',sans-serif;font-size:34px;font-weight:700;line-height:1}
+.chiffre .k{font-size:11px;letter-spacing:.18em;text-transform:uppercase;color:var(--gris);margin-top:5px;font-weight:600}
+
+.pave{padding:40px 0;border-bottom:1px solid var(--gris-fonce)}
+.pave h2{
+  font-family:'Saira Condensed',sans-serif;font-size:34px;font-weight:700;text-transform:uppercase;
+  letter-spacing:.01em;line-height:1;
+}
+.pave .dit{color:var(--gris);font-size:15px;margin:10px 0 24px;max-width:62ch}
+
+/* instruments : six blocs */
+.blocs{display:grid;grid-template-columns:repeat(6,1fr);gap:2px;background:var(--gris-fonce);border:1px solid var(--gris-fonce)}
+.bloc{
+  background:var(--blanc);color:var(--noir);padding:20px 16px 18px;cursor:pointer;
+  min-height:150px;display:flex;flex-direction:column;justify-content:space-between;
+  transition:background .16s,color .16s;
+}
+.bloc .in{font-family:'Saira Condensed',sans-serif;font-size:26px;font-weight:700;text-transform:uppercase;line-height:.95}
+.bloc .pq{font-size:12px;line-height:1.35;margin-top:8px;opacity:.62}
+.bloc .st{
+  font-family:'Saira Condensed',sans-serif;font-size:14px;font-weight:700;letter-spacing:.12em;
+  text-transform:uppercase;margin-top:16px;display:flex;align-items:center;gap:8px;
+}
+.bloc .st::before{content:'';width:10px;height:10px;background:var(--noir)}
+.bloc.mute{background:var(--noir-2);color:var(--gris)}
+.bloc.mute .st::before{background:var(--gris-fonce)}
+.bloc.mute .in{color:var(--gris)}
+
+/* frise des sections, plein cadre */
+.frise{display:flex;gap:2px;height:132px;background:var(--gris-fonce);border:1px solid var(--gris-fonce)}
+.frise > div{
+  display:flex;flex-direction:column;justify-content:flex-end;padding:12px 10px;overflow:hidden;
+  cursor:pointer;position:relative;transition:filter .14s;
+}
+.frise > div:hover{filter:brightness(.9)}
+.frise .lab{
+  font-family:'Saira Condensed',sans-serif;font-size:16px;font-weight:700;text-transform:uppercase;
+  letter-spacing:.06em;white-space:nowrap;line-height:1;
+}
+.frise .tps{font-size:11px;margin-top:5px;opacity:.65;font-variant-numeric:tabular-nums}
+.frise .cp{background:var(--blanc);color:var(--noir)}
+.frise .rf{background:var(--jaune);color:var(--noir)}
+.frise .nn{
+  background:repeating-linear-gradient(45deg,var(--noir-3),var(--noir-3) 6px,var(--gris-fonce) 6px,var(--gris-fonce) 12px);
+  color:var(--gris);
+}
+.reglette{display:flex;justify-content:space-between;margin-top:10px;font-size:12px;color:var(--gris)}
+.avis{
+  margin-top:20px;border-left:4px solid var(--jaune);background:var(--noir-2);
+  padding:16px 20px;font-size:15px;color:#CFCFCB;
+}
+.avis a{color:var(--jaune)}
+
+/* fondus */
+.deux{display:grid;grid-template-columns:repeat(2,1fr);gap:0;border:1px solid var(--gris-fonce);max-width:760px}
+.cell{padding:22px 24px;border-right:1px solid var(--gris-fonce)}
+.cell:last-child{border-right:none}
+.cell .k{font-size:11px;letter-spacing:.18em;text-transform:uppercase;color:var(--gris);font-weight:600}
+.cell .v{font-family:'Saira Condensed',sans-serif;font-size:44px;font-weight:700;color:var(--jaune);line-height:1;margin:8px 0 16px}
+.cell .v em{font-style:normal;font-size:20px;color:var(--blanc);margin-left:4px}
+.jauge2{height:8px;background:var(--gris-fonce);position:relative}
+.jauge2 i{position:absolute;inset:0 auto 0 0;background:var(--blanc)}
+.jauge2::after{content:'';position:absolute;top:-5px;width:6px;height:18px;background:var(--jaune);transform:translateX(-50%)}
+.j1 i{width:22%}.j1::after{left:22%}
+.j2 i{width:48%}.j2::after{left:48%}
+
+details.avancee{margin:32px 0 20px;border:1px solid var(--gris-fonce)}
+details.avancee summary{
+  padding:18px 22px;cursor:pointer;list-style:none;min-height:56px;display:flex;align-items:center;gap:12px;
+  font-family:'Saira Condensed',sans-serif;font-size:17px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;
+  color:var(--gris);
+}
+details.avancee summary::-webkit-details-marker{display:none}
+details.avancee summary::before{content:'+';color:var(--jaune);font-size:22px;line-height:0}
+details.avancee[open] summary::before{content:'–'}
+details.avancee summary:hover{color:var(--blanc)}
+details.avancee .dd{padding:0 22px 22px;color:var(--gris);font-size:15px;max-width:62ch}
+
+/* chrome */
+.chrome{
+  position:fixed;right:24px;bottom:106px;z-index:60;display:flex;gap:2px;
+  border:2px solid var(--blanc);background:var(--noir);
+}
+.chrome button{
+  background:none;border:none;color:var(--gris);cursor:pointer;padding:10px 16px;
+  font-family:'Saira Condensed',sans-serif;font-size:14px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;
+}
+.chrome button.actif{background:var(--blanc);color:var(--noir)}
+.etiquette{
+  position:fixed;top:0;left:0;z-index:70;background:var(--jaune);color:var(--noir);
+  font-family:'Saira Condensed',sans-serif;font-size:12px;letter-spacing:.16em;text-transform:uppercase;
+  padding:5px 12px;font-weight:700;
+}
+[data-vue]{display:none}
+[data-vue].visible{display:block;animation:ap .3s ease-out}
+@keyframes ap{from{opacity:0}to{opacity:1}}
+@media(max-width:1080px){
+  .zone,.haut{padding-left:20px;padding-right:20px}
+  .rang{grid-template-columns:48px 1fr 76px 62px;gap:14px}
+  .rang .don:nth-of-type(2),.rang .don.duree{display:none}
+  .blocs{grid-template-columns:repeat(3,1fr)}
+  .plaque h1{font-size:52px}
+  .bandeau-titre h1{font-size:42px}
+  .pupitre .quoi{min-width:0;padding-left:20px}
+}
+</style>
+</head>
+<body>
+<div class="etiquette">Maquette · direction C — Pupitre</div>
+
+<!-- ═══════════ ACCUEIL ═══════════ -->
+<div data-vue="accueil" class="visible">
+  <div class="haut">
+    <div class="logo">Asa<span>ph</span></div>
+    <nav>
+      <button class="onglet actif">Mes chants</button>
+      <button class="onglet">Le dimanche</button>
+      <button class="onglet">Réglages</button>
+    </nav>
+  </div>
+
+  <div class="zone">
+    <div class="bandeau-titre">
+      <div style="display:flex;align-items:flex-end;gap:18px">
+        <h1>Mes chants</h1>
+        <div class="cpt">8 chants · 6 prêts à jouer</div>
+      </div>
+      <button class="action">＋ Importer</button>
+    </div>
+
+    <ul class="index">
+      <li class="rang">
+        <div class="num cond">01</div>
+        <div class="titre-bloc"><div class="titre">Grand Dieu</div><div class="par">ICC · 6 instruments séparés</div></div>
+        <div class="don cond">88<small>battements</small></div>
+        <div class="don cond">Gm<small>ton</small></div>
+        <div class="don cond mono">5:40<small>durée</small></div>
+        <div class="etat ok"><b></b>Prêt</div>
+      </li>
+
+      <li class="rang">
+        <div class="num cond">02</div>
+        <div class="titre-bloc"><div class="titre">Amazing Grace</div><div class="par">John Newton · 6 instruments séparés</div></div>
+        <div class="don cond">72<small>battements</small></div>
+        <div class="don cond">G<small>ton</small></div>
+        <div class="don cond mono">3:15<small>durée</small></div>
+        <div class="etat ok"><b></b>Prêt</div>
+      </li>
+
+      <li class="rang">
+        <div class="num cond">03</div>
+        <div class="titre-bloc"><div class="titre">10 000 raisons</div><div class="par">Matt Redman · 6 instruments séparés</div></div>
+        <div class="don cond">74<small>battements</small></div>
+        <div class="don cond">D<small>ton</small></div>
+        <div class="don cond mono">5:42<small>durée</small></div>
+        <div class="etat ok"><b></b>Prêt</div>
+      </li>
+
+      <li class="rang deux-lignes">
+        <div class="num cond">04</div>
+        <div class="titre-bloc"><div class="titre">Way Maker</div><div class="par">Sinach</div></div>
+        <div class="don cond">—<small>battements</small></div>
+        <div class="don cond">—<small>ton</small></div>
+        <div class="don cond mono">—<small>durée</small></div>
+        <div class="etat att"><b></b>Séparation 67 %</div>
+        <div class="sous-ligne">
+          <div class="barre"><i></i></div>
+          Il reste environ 4 minutes. Tu peux fermer Asaph, le travail reprendra tout seul.
+        </div>
+      </li>
+
+      <li class="rang">
+        <div class="num cond">05</div>
+        <div class="titre-bloc"><div class="titre">How Great Is Our God</div><div class="par">Chris Tomlin · 6 instruments séparés</div></div>
+        <div class="don cond">78<small>battements</small></div>
+        <div class="don cond">A<small>ton</small></div>
+        <div class="don cond mono">4:23<small>durée</small></div>
+        <div class="etat ok"><b></b>Prêt</div>
+      </li>
+
+      <li class="rang">
+        <div class="num cond">06</div>
+        <div class="titre-bloc"><div class="titre vide">Sans titre</div><div class="par">Importé le 4 août · <a href="#">donner un nom</a></div></div>
+        <div class="don cond">118<small>battements</small></div>
+        <div class="don cond">C♯<small>ton</small></div>
+        <div class="don cond mono">6:38<small>durée</small></div>
+        <div class="etat ok"><b></b>Prêt</div>
+      </li>
+
+      <li class="rang">
+        <div class="num cond">07</div>
+        <div class="titre-bloc"><div class="titre vide">Sans titre</div><div class="par">Importé le 4 août · <a href="#">donner un nom</a></div></div>
+        <div class="don cond">136<small>battements</small></div>
+        <div class="don cond">Em<small>ton</small></div>
+        <div class="don cond mono">6:00<small>durée</small></div>
+        <div class="etat ok"><b></b>Prêt</div>
+      </li>
+
+      <li class="rang deux-lignes">
+        <div class="num cond">08</div>
+        <div class="titre-bloc"><div class="titre vide">Sans titre</div><div class="par">Importé le 4 août</div></div>
+        <div class="don cond">—<small>battements</small></div>
+        <div class="don cond">B<small>ton</small></div>
+        <div class="don cond mono">8:56<small>durée</small></div>
+        <div class="etat ko"><b></b>Échec</div>
+        <div class="sous-ligne">La séparation s’est arrêtée en route. <a href="#">Réessayer</a> · <a href="#">Supprimer</a></div>
+      </li>
+    </ul>
+  </div>
+</div>
+
+<!-- ═══════════ PAGE D'UN CHANT ═══════════ -->
+<div data-vue="chant">
+  <div class="haut">
+    <div class="logo">Asa<span>ph</span></div>
+    <nav>
+      <button class="onglet actif">Mes chants</button>
+      <button class="onglet">Le dimanche</button>
+      <button class="onglet">Réglages</button>
+    </nav>
+  </div>
+
+  <div class="zone">
+    <div class="fil"><button>← Mes chants</button></div>
+
+    <div class="plaque">
+      <div class="micro" style="margin-bottom:14px">Chant n° 01 · ICC</div>
+      <h1>Grand Dieu</h1>
+      <div class="chiffres">
+        <div class="chiffre"><div class="v cond">Sol m</div><div class="k">Tonalité</div></div>
+        <div class="chiffre"><div class="v cond">88</div><div class="k">Battements / minute</div></div>
+        <div class="chiffre"><div class="v cond mono">5:40</div><div class="k">Durée</div></div>
+        <div class="chiffre"><div class="v cond">10</div><div class="k">Passages</div></div>
+        <div class="chiffre"><div class="v cond">4 / 6</div><div class="k">Instruments joués</div></div>
+      </div>
+    </div>
+
+    <section class="pave">
+      <h2>Quels instruments veux-tu entendre&nbsp;?</h2>
+      <p class="dit">Éteins ce que tu joues ou chantes toi-même. Ce choix est gardé pour dimanche.</p>
+      <div class="blocs">
+        <div class="bloc mute"><div><div class="in">Voix</div><div class="pq">C’est toi qui chantes</div></div><div class="st">Coupée</div></div>
+        <div class="bloc"><div><div class="in">Batterie</div><div class="pq">Personne ne la joue</div></div><div class="st">Active</div></div>
+        <div class="bloc"><div><div class="in">Basse</div><div class="pq">Personne ne la joue</div></div><div class="st">Active</div></div>
+        <div class="bloc mute"><div><div class="in">Guitare</div><div class="pq">C’est toi qui la joues</div></div><div class="st">Coupée</div></div>
+        <div class="bloc"><div><div class="in">Piano</div><div class="pq">Personne ne le joue</div></div><div class="st">Active</div></div>
+        <div class="bloc"><div><div class="in">Autres</div><div class="pq">Cordes, nappes, cuivres</div></div><div class="st">Active</div></div>
+      </div>
+    </section>
+
+    <section class="pave">
+      <h2>La structure du chant</h2>
+      <p class="dit">Dimanche, chaque bloc devient une touche : tu sautes de l’un à l’autre d’un seul geste, en restant en mesure.</p>
+      <div class="frise">
+        <div class="cp" style="flex:1.7"></div>
+        <div class="cp" style="flex:6.7"><div class="lab">Couplet</div><div class="tps">0:06</div></div>
+        <div class="rf" style="flex:33"><div class="lab">Refrain</div><div class="tps">0:29</div></div>
+        <div class="cp" style="flex:1.9"></div>
+        <div class="rf" style="flex:18"><div class="lab">Refrain</div><div class="tps">2:27</div></div>
+        <div class="cp" style="flex:8.3"><div class="lab">Couplet</div><div class="tps">3:28</div></div>
+        <div class="rf" style="flex:19.9"><div class="lab">Refrain</div><div class="tps">3:57</div></div>
+        <div class="cp" style="flex:6.9"><div class="lab">Couplet</div><div class="tps">5:04</div></div>
+        <div class="cp" style="flex:2.1"></div>
+        <div class="nn" style="flex:1.6"></div>
+      </div>
+      <div class="reglette mono"><span>0:00</span><span>1:25</span><span>2:50</span><span>4:15</span><span>5:40</span></div>
+      <div class="avis">Le troisième bloc dure <strong>1 min 52</strong> — ce sont sans doute plusieurs passages collés. <a href="#">Le découper</a></div>
+    </section>
+
+    <section class="pave">
+      <h2>Entrée et sortie</h2>
+      <p class="dit">Le chant monte au début et redescend à la fin, pour ne pas démarrer ni s’arrêter sec.</p>
+      <div class="deux">
+        <div class="cell">
+          <div class="k">Le son monte pendant</div>
+          <div class="v cond">1,5<em>s</em></div>
+          <div class="jauge2 j1"><i></i></div>
+        </div>
+        <div class="cell">
+          <div class="k">Le son redescend pendant</div>
+          <div class="v cond">3<em>s</em></div>
+          <div class="jauge2 j2"><i></i></div>
+        </div>
+      </div>
+    </section>
+
+    <details class="avancee">
+      <summary>Réglages avancés</summary>
+      <div class="dd">Volume de chaque instrument, place à gauche ou à droite, tempo, repères pour les musiciens, modèle de séparation. Rien ici n’est nécessaire pour dimanche.</div>
+    </details>
+  </div>
+</div>
+
+<!-- pupitre du dimanche, permanent -->
+<div class="pupitre">
+  <div class="quoi">
+    <div class="t">Dimanche</div>
+    <div class="d">9 août · 3 chants · 14 min</div>
+  </div>
+  <div class="liste">
+    <div class="tick"><span class="o">1</span><span class="n">Grand Dieu</span><span class="l mono">5:40</span></div>
+    <div class="tick"><span class="o">2</span><span class="n">10 000 raisons</span><span class="l mono">5:42</span></div>
+    <div class="tick"><span class="o">3</span><span class="n">Amazing Grace</span><span class="l mono">3:15</span></div>
+    <div class="tick ajout">＋ Ajouter un chant</div>
+  </div>
+  <button class="go">▶ Lancer</button>
+</div>
+
+<div class="chrome">
+  <button class="actif" data-cible="accueil">Accueil</button>
+  <button data-cible="chant">Un chant</button>
+</div>
+
+<script>
+document.querySelectorAll('.chrome button').forEach(b=>{
+  b.onclick=()=>{
+    document.querySelectorAll('.chrome button').forEach(x=>x.classList.remove('actif'));
+    b.classList.add('actif');
+    document.querySelectorAll('[data-vue]').forEach(v=>v.classList.remove('visible'));
+    document.querySelector('[data-vue="'+b.dataset.cible+'"]').classList.add('visible');
+    scrollTo(0,0);
+  };
+});
+document.querySelectorAll('.bloc').forEach(t=>{
+  t.onclick=()=>{
+    t.classList.toggle('mute');
+    t.querySelector('.st').textContent = t.classList.contains('mute') ? 'Coupée' : 'Active';
+  };
+});
+document.querySelectorAll('.rang').forEach(r=>{
+  r.onclick=()=>document.querySelector('[data-cible="chant"]').click();
+});
+</script>
+</body>
+</html>

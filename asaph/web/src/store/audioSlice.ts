@@ -15,8 +15,9 @@ import type { StateCreator } from 'zustand'
 
 import { AudioEngine } from '../audio/AudioEngine'
 import { LoadAbortedError } from '../audio/SongLoader'
+import { SPLICE_FADE_SECONDS } from '../audio/types'
 import { api } from '../api/client'
-import type { Song, StemName, StemState, TabView } from '../types'
+import type { PreloadMode, Song, StemName, StemState, TabView } from '../types'
 import type { RootStore } from './playerStore'
 
 /** Fondu appliqué au chant sortant quand on en charge un autre pendant la lecture. */
@@ -47,6 +48,23 @@ export interface AudioSlice {
   stems: Record<StemName, StemState>
   /** Stems effectivement câblés pour le chant courant — ce que l'affichage doit montrer. */
   loadedStems: StemName[]
+  /**
+   * Stems annoncés par le chant mais pas encore câblés.
+   *
+   * Le chant est déclaré prêt dès que les stems audibles le sont ; ceux qui
+   * étaient coupés arrivent après. Démuter l'un d'eux avant son arrivée est
+   * légitime et sans danger — il faut seulement pouvoir le signaler, plutôt que
+   * de laisser croire à une piste muette.
+   */
+  pendingStems: StemName[]
+
+  /**
+   * Avancement du préchargement du culte, de 0 à 1. `null` : rien en cours.
+   *
+   * Discret par nature : c'est du travail de fond, et il ne doit jamais donner
+   * l'impression qu'il faut l'attendre pour commencer à jouer.
+   */
+  preloadProgress: number | null
 
   // Song metadata
   currentSongId: string | null
@@ -83,8 +101,25 @@ export interface AudioSlice {
   triggerFadeIn: () => void
   triggerFadeOut: () => void
   setPersistMixer: (val: boolean) => void
+  /** Met en cache disque tout le culte. Appelé à l'entrée dans JOUER. */
+  prefetchSetlist: () => Promise<void>
+  /** Met en cache le chant suivant pendant qu'on joue le courant. */
+  prefetchNextSong: (currentSongId: string) => void
   _triggerMixerSave: () => void
   _updateTime: () => void
+}
+
+/**
+ * Traduit le réglage `auto` en mode concret.
+ *
+ * `deviceMemory` n'est pas universel — Firefox et Safari ne l'exposent pas.
+ * Son absence est traitée comme une machine modeste : précharger toute une
+ * bibliothèque sur un vieil iPad coûte plus cher que le peu qu'on y gagne.
+ */
+function modeEffectif(mode: PreloadMode): Exclude<PreloadMode, 'auto'> {
+  if (mode !== 'auto') return mode
+  const memoire = (navigator as Navigator & { deviceMemory?: number }).deviceMemory
+  return (memoire ?? 0) >= 8 ? 'complet' : 'suivant'
 }
 
 /** Vocals muté par défaut : le worship leader chante lui-même. */
@@ -114,6 +149,15 @@ export const createAudioSlice: StateCreator<RootStore, [], [], AudioSlice> = (se
   engine.on('loadprogress', (ratio) => set({ loadingProgress: ratio }))
   engine.on('time', () => get()._updateTime())
 
+  // Les stems tardifs arrivent longtemps après `loadSong` : c'est le moteur qui
+  // annonce leur câblage, le store se contente de le refléter.
+  engine.on('stemsattached', (arrives) =>
+    set((state) => ({
+      loadedStems: [...state.loadedStems, ...arrives],
+      pendingStems: state.pendingStems.filter((name) => !arrives.includes(name)),
+    })),
+  )
+
   /** Applique l'état de mixage courant au graphe, et le mémorise. */
   const refléterMixage = (): void => {
     engine.applyMix(get().stems)
@@ -135,6 +179,8 @@ export const createAudioSlice: StateCreator<RootStore, [], [], AudioSlice> = (se
     masterVolume: 80,
     stems: defaultStems(),
     loadedStems: [],
+    pendingStems: [],
+    preloadProgress: null,
 
     currentSongId: null,
     currentSongTitle: '',
@@ -209,6 +255,13 @@ export const createAudioSlice: StateCreator<RootStore, [], [], AudioSlice> = (se
         return
       }
 
+      // Un saut armé se raconte en temps musicaux, pas en secondes : « dans
+      // 3 temps » est ce qu'un musicien peut suivre en jouant.
+      let restants = state.beatsUntilJump
+      if (state.jumpAt !== null) {
+        restants = state.beatGrid?.beatsBetween(seconds, state.jumpAt) ?? null
+      }
+
       let sectionAVenir: string | null = null
       let cueActive: string | null = null
       if (state.cuesEnabled) {
@@ -232,6 +285,7 @@ export const createAudioSlice: StateCreator<RootStore, [], [], AudioSlice> = (se
         ...(sectionActive !== state.activeSectionId ? { activeSectionId: sectionActive } : {}),
         ...(cueActive !== state.activeCueId ? { activeCueId: cueActive } : {}),
         ...(sectionAVenir !== state.upcomingSectionId ? { upcomingSectionId: sectionAVenir } : {}),
+        ...(restants !== state.beatsUntilJump ? { beatsUntilJump: restants } : {}),
       })
     },
 
@@ -305,26 +359,84 @@ export const createAudioSlice: StateCreator<RootStore, [], [], AudioSlice> = (se
       set({ currentTime: time })
     },
 
+    /**
+     * Va au début d'une section, tout de suite.
+     *
+     * Passe par `jumpTo` et non `seek` : c'est un saut délibéré, il mérite le
+     * raccord de 25 ms qui en supprime le clic. Un saut armé encore en attente
+     * est désarmé — l'ordre le plus récent gagne.
+     */
     seekToSection: (sectionId) => {
       const section = get().currentSongSections.find((s) => s.id === sectionId)
       if (!section) return
-      engine.seek(section.start)
+      engine.cancelJump()
+      engine.jumpTo(section.start)
       set({
         currentTime: section.start,
         activeSectionId: section.id,
         selectedSectionId: section.id,
         queuedSectionId: null,
+        jumpAt: null,
+        beatsUntilJump: null,
       })
     },
 
+    /**
+     * Demande une section — la porte d'entrée de la navigation musicale.
+     *
+     * Quatre conduites possibles, choisies dans les réglages, et deux replis
+     * qui ne se discutent pas : à l'arrêt on saute tout de suite (il n'y a rien
+     * à respecter), et sans grille exploitable aussi (il vaut mieux un saut
+     * brut qu'un saut promis qui n'arrive jamais).
+     */
     queueSection: (sectionId) => {
       const state = get()
+      const section = state.currentSongSections.find((s) => s.id === sectionId)
+      if (!section) return
+
       const mode = state.settings?.section_nav_mode ?? 'finish_first'
       if (mode === 'immediate' || !state.isPlaying) {
         state.seekToSection(sectionId)
-      } else {
-        set({ queuedSectionId: sectionId, selectedSectionId: sectionId })
+        return
       }
+
+      if (mode === 'finish_first') {
+        engine.cancelJump()
+        set({
+          queuedSectionId: sectionId,
+          selectedSectionId: sectionId,
+          jumpAt: null,
+          beatsUntilJump: null,
+        })
+        return
+      }
+
+      const unite = mode === 'next_bar' ? 'bar' : 'beat'
+      const position = engine.position
+      // La frontière doit laisser au raccord le temps de fermer le son : viser
+      // un temps fort situé à 5 ms, c'est garantir le clic qu'on veut éviter.
+      const frontiere = state.beatGrid?.nextBoundary(position, unite, SPLICE_FADE_SECONDS) ?? null
+      if (frontiere === null) {
+        state.seekToSection(sectionId)
+        return
+      }
+
+      engine.armJump(section.start, frontiere, () => {
+        set({
+          queuedSectionId: null,
+          jumpAt: null,
+          beatsUntilJump: null,
+          activeSectionId: section.id,
+          currentTime: section.start,
+        })
+      })
+
+      set({
+        queuedSectionId: sectionId,
+        selectedSectionId: sectionId,
+        jumpAt: frontiere,
+        beatsUntilJump: state.beatGrid?.beatsBetween(position, frontiere) ?? null,
+      })
     },
 
     toggleLoop: () => {
@@ -335,8 +447,22 @@ export const createAudioSlice: StateCreator<RootStore, [], [], AudioSlice> = (se
         return
       }
 
+      /**
+       * Recale un point de boucle sur la mesure la plus proche.
+       *
+       * Une boucle qui démarre trois dixièmes après la mesure tourne juste et
+       * s'entend faux ; c'est le défaut le plus audible du bouclage de section,
+       * les frontières détectées automatiquement tombant presque toujours un
+       * peu après le vrai début.
+       *
+       * Sans grille, on retombe sur l'arrondi au battement déduit du BPM
+       * annoncé — moins fidèle, mais c'est ce qui existait avant le Lot 5 et
+       * cela vaut mieux que rien.
+       */
       const quantifier = (valeur: number): number => {
-        if (!state.beatQuantize || !state.currentSongBpm) return valeur
+        if (!state.beatQuantize) return valeur
+        if (state.beatGrid) return state.beatGrid.snapToBar(valeur)
+        if (!state.currentSongBpm) return valeur
         const battement = 60 / state.currentSongBpm
         return Math.round(valeur / battement) * battement
       }
@@ -347,7 +473,17 @@ export const createAudioSlice: StateCreator<RootStore, [], [], AudioSlice> = (se
           : state.currentSongSections.find((s) => s.id === state.activeSectionId)
 
       if (!region) return
-      engine.setLoopPoints(quantifier(region.start), quantifier(region.end))
+
+      let debut = quantifier(region.start)
+      let fin = quantifier(region.end)
+      // Une section plus courte qu'une mesure verrait ses deux bornes recalées
+      // sur le même temps fort : une boucle de durée nulle, donc un silence
+      // bloqué. Dans ce cas la section brute est le moindre mal.
+      if (fin - debut < 0.1) {
+        debut = region.start
+        fin = region.end
+      }
+      engine.setLoopPoints(debut, fin)
       engine.setLooping(true)
       set({ isLooping: true, loopCount: 0 })
     },
@@ -379,6 +515,46 @@ export const createAudioSlice: StateCreator<RootStore, [], [], AudioSlice> = (se
 
     setPersistMixer: (val) => set({ persistMixer: val }),
 
+    prefetchSetlist: async () => {
+      const etat = get()
+      if (modeEffectif(etat.settings?.preload_mode ?? 'auto') !== 'complet') return
+      if (etat.preloadProgress !== null) return // déjà en cours
+
+      const chants = etat.songs
+        .filter((s) => s.status === 'ready' && s.stems?.length)
+        .map((s) => ({ id: s.id, stems: s.stems as StemName[], duration: s.duration }))
+      if (chants.length === 0) return
+
+      set({ preloadProgress: 0 })
+      try {
+        await engine.prefetch(chants, {
+          onProgress: (ratio) => set({ preloadProgress: ratio }),
+        })
+      } finally {
+        set({ preloadProgress: null })
+      }
+    },
+
+    /**
+     * Le chant d'après, mis en cache pendant qu'on joue le courant.
+     *
+     * Effort au mieux, et volontairement non attendu : c'est le chargement du
+     * chant en cours qui a la priorité, celui-ci ne fait que profiter du calme
+     * qui suit. Ne rien précharger n'a aucune conséquence visible.
+     */
+    prefetchNextSong: (currentSongId) => {
+      const etat = get()
+      if (modeEffectif(etat.settings?.preload_mode ?? 'auto') === 'desactive') return
+
+      const index = etat.songs.findIndex((s) => s.id === currentSongId)
+      const suivant = index >= 0 ? etat.songs[index + 1] : undefined
+      if (!suivant?.stems?.length || suivant.status !== 'ready') return
+
+      void engine
+        .prefetch([{ id: suivant.id, stems: suivant.stems as StemName[], duration: suivant.duration }])
+        .catch(() => {})
+    },
+
     toggleAutoplay: () => set((state) => ({ autoplay: !state.autoplay })),
 
     loadSong: async (song) => {
@@ -399,9 +575,16 @@ export const createAudioSlice: StateCreator<RootStore, [], [], AudioSlice> = (se
         currentSongArtist: song.artist || 'Inconnu',
         currentSongSections: song.sections || [],
         currentSongCues: song.cues || [],
+        queuedSectionId: null,
+        jumpAt: null,
+        beatsUntilJump: null,
         fadeInDuration: song.fade_in || state.settings?.default_fade_in || 0,
         fadeOutDuration: song.fade_out || state.settings?.default_fade_out || 0,
       })
+
+      // La grille avant les stems : la quantification doit être en place avant
+      // que le premier saut soit possible, et elle ne dépend d'aucun décodage.
+      get().setBeatGrid(song.beatgrid ?? null)
 
       // Le pad démarre avant l'arrêt des stems : c'est lui qui comble le trou.
       if (state.padAutoTransition && state.isReady) {
@@ -444,11 +627,12 @@ export const createAudioSlice: StateCreator<RootStore, [], [], AudioSlice> = (se
         duration: 0,
         stems: mixage,
         loadedStems: [],
+        pendingStems: [],
         masterVolume,
       })
 
       try {
-        const { duration, stems } = await engine.load(
+        const { duration, stems, pending } = await engine.load(
           { id: songId, stems: song.stems as StemName[], duration: song.duration },
           { stems: mixage, masterVolume },
         )
@@ -459,6 +643,7 @@ export const createAudioSlice: StateCreator<RootStore, [], [], AudioSlice> = (se
           loadingProgress: 1,
           duration,
           loadedStems: stems,
+          pendingStems: pending,
           activeCueId: null,
           upcomingSectionId: null,
         })

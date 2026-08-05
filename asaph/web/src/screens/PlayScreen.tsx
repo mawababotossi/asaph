@@ -34,6 +34,8 @@ export function PlayScreen() {
   const currentSongId = usePlayerStore((s) => s.currentSongId)
   const isLoading = usePlayerStore((s) => s.isLoading)
   const loadingProgress = usePlayerStore((s) => s.loadingProgress)
+  const preloadProgress = usePlayerStore((s) => s.preloadProgress)
+  const prefetchSetlist = usePlayerStore((s) => s.prefetchSetlist)
 
   useWakeLock(true)
   usePlayShortcuts({ onToggleHelp: () => setAide((v) => !v) })
@@ -41,6 +43,13 @@ export function PlayScreen() {
   // Sortir de l'écran de scène coupe le verrou : le retour se fait par appui
   // long, mais un rechargement de page ne doit pas laisser l'utilisateur bloqué.
   useEffect(() => () => setVerrouille(false), [])
+
+  // Entrer ici, c'est déclarer que le culte commence : à partir de maintenant
+  // le réseau ne doit plus être sur le chemin critique. Le préchargement est de
+  // fond, personne ne l'attend, et il ne s'affiche que par un liseré.
+  useEffect(() => {
+    void prefetchSetlist()
+  }, [prefetchSetlist])
 
   return (
     <div className="h-screen bg-black text-[#f5f5f5] flex flex-col gap-4 p-4 overflow-hidden select-none">
@@ -55,6 +64,17 @@ export function PlayScreen() {
           <div
             className="h-full bg-[#10b981] transition-all duration-300"
             style={{ width: `${Math.round(loadingProgress * 100)}%` }}
+          />
+        </div>
+      )}
+
+      {/* Préchargement du culte : un liseré, rien de plus. Il ne bloque rien et
+          ne doit jamais se confondre avec le chargement du chant en cours. */}
+      {!isLoading && preloadProgress !== null && (
+        <div className="h-0.5 bg-[#141414] rounded-full overflow-hidden shrink-0">
+          <div
+            className="h-full bg-[#3a3a3a] transition-all duration-500"
+            style={{ width: `${Math.round(preloadProgress * 100)}%` }}
           />
         </div>
       )}

@@ -12,6 +12,7 @@ import { useSectionNav } from './navigation'
 export function SectionGrid() {
   const { sections, courante } = useSectionNav()
   const queuedSectionId = usePlayerStore((s) => s.queuedSectionId)
+  const beatsUntilJump = usePlayerStore((s) => s.beatsUntilJump)
   const queueSection = usePlayerStore((s) => s.queueSection)
   const isReady = usePlayerStore((s) => s.isReady)
 
@@ -44,12 +45,26 @@ export function SectionGrid() {
             aria-current={active ? 'true' : undefined}
             onClick={() => queueSection(section.id)}
             disabled={!isReady}
-            className={`min-h-[88px] min-w-[64px] border-2 rounded-lg px-3 py-2 flex flex-col items-center justify-center gap-1 transition-colors disabled:opacity-40 ${style}`}
+            className={`min-h-[88px] min-w-[64px] border-2 rounded-lg px-3 py-2 flex flex-col items-center justify-center gap-1 transition-colors disabled:opacity-40 ${style} ${
+              enFile ? 'animate-pulse' : ''
+            }`}
           >
             <span className="text-2xl font-bold uppercase tracking-wide leading-tight text-center">
               {section.label}
             </span>
-            {enFile && <span className="text-xs font-bold uppercase tracking-widest">en attente</span>}
+            {/* Un saut armé se compte en temps, pas en secondes : c'est ce qu'un
+                musicien peut suivre sans quitter son instrument des yeux. Le
+                mode « finir la section » n'a pas d'échéance à annoncer, d'où
+                le repli sur le libellé d'attente. */}
+            {enFile && (
+              <span className="text-xs font-bold uppercase tracking-widest">
+                {beatsUntilJump !== null
+                  ? beatsUntilJump > 0
+                    ? `dans ${beatsUntilJump} temps`
+                    : 'maintenant'
+                  : 'en attente'}
+              </span>
+            )}
           </button>
         )
       })}

@@ -58,20 +58,29 @@ async def test_process_song_success(
     assert len(updated_song.stems) == 6
     assert len(updated_song.sections) == 4
 
-    updated_job = await job_repo.get_by_id(job.id)
-    assert updated_job.status == JobStatus.done
-    assert updated_job.progress == 1.0
+    # Le sort du job ne se décide plus ici : depuis le Lot 6, c'est l'ouvrier
+    # qui conclut, parce que lui seul sait s'il s'agit d'une première tentative
+    # ou de la dernière. `process_song` rend la main sans avoir levé, et c'est
+    # tout ce que son appelant a besoin de savoir.
+    unchanged_job = await job_repo.get_by_id(job.id)
+    assert unchanged_job.status == JobStatus.queued
 
 
 @pytest.mark.unit
-async def test_process_song_temp_file_cleanup(
+async def test_process_song_preserve_le_fichier_source(
     song_repo: SongRepository,
     job_repo: JobRepository,
     mock_stem_separator,
     mock_audio_analyzer,
     tmp_path: Path,
 ):
-    """✅ CRITIQUE : Fichier temporaire nettoyé après traitement."""
+    """✅ CRITIQUE : le fichier source survit au traitement.
+
+    Inversion assumée au Lot 6. `process_song` effaçait le fichier reçu dans
+    son `finally` — ce qui rendait toute reprise impossible : le job repartait
+    en file avec plus rien à séparer. L'effacement appartient désormais à
+    l'ouvrier, qui ne le fait qu'une fois le job **définitivement** conclu.
+    """
     song = Song(title="Test", status=SongStatus.importing)
     await song_repo.create(song)
 
@@ -81,12 +90,9 @@ async def test_process_song_temp_file_cleanup(
     tmp_file = tmp_path / "input.mp3"
     tmp_file.write_text("fake audio")
 
-    assert tmp_file.exists()
-
     await process_song(song.id, job.id, tmp_file, "htdemucs_6s")
 
-    # Vérifier que le fichier temporaire est supprimé
-    assert not tmp_file.exists()
+    assert tmp_file.exists(), "le fichier reçu doit rester disponible pour une reprise"
 
 
 @pytest.mark.unit
@@ -112,25 +118,24 @@ async def test_process_song_error_handling(
 
     monkeypatch.setattr("asaph.stem_separator.separate", fake_separate_error)
 
-    # Exécuter (devrait gérer l'erreur)
-    await process_song(song.id, job.id, tmp_file, "htdemucs_6s")
+    # L'échec remonte désormais à l'appelant : c'est l'ouvrier qui décide s'il
+    # faut réessayer ou abandonner, et il ne peut pas le décider sans le savoir.
+    with pytest.raises(RuntimeError, match="Model loading failed"):
+        await process_song(song.id, job.id, tmp_file, "htdemucs_6s")
 
-    # Vérifier que le statut error est appliqué
+    # Le chant, lui, est bien marqué : c'est une donnée du domaine, pas de la file.
     updated_song = await song_repo.get_by_id(song.id)
     assert updated_song.status == SongStatus.error
 
-    updated_job = await job_repo.get_by_id(job.id)
-    assert updated_job.status == JobStatus.error
-
 
 @pytest.mark.unit
-async def test_process_song_cleanup_on_error(
+async def test_process_song_preserve_le_source_apres_erreur(
     song_repo: SongRepository,
     job_repo: JobRepository,
     monkeypatch,
     tmp_path: Path,
 ):
-    """✅ CRITIQUE : Fichier temporaire nettoyé même en cas d'erreur."""
+    """✅ CRITIQUE : le fichier source survit à un échec — sans quoi, pas de reprise."""
     song = Song(title="Test")
     await song_repo.create(song)
 
@@ -140,16 +145,15 @@ async def test_process_song_cleanup_on_error(
     tmp_file = tmp_path / "input.mp3"
     tmp_file.write_text("fake audio")
 
-    # Mock qui lève exception
     def fake_error(*args, **kwargs):
         raise RuntimeError("Crash")
 
     monkeypatch.setattr("asaph.stem_separator.separate", fake_error)
 
-    await process_song(song.id, job.id, tmp_file, "htdemucs_6s")
+    with pytest.raises(RuntimeError):
+        await process_song(song.id, job.id, tmp_file, "htdemucs_6s")
 
-    # Fichier doit être supprimé malgré l'erreur
-    assert not tmp_file.exists()
+    assert tmp_file.exists(), "sans le fichier reçu, la seconde tentative n'aurait rien à séparer"
 
 
 @pytest.mark.unit

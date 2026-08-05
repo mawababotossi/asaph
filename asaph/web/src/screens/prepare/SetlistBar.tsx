@@ -3,6 +3,8 @@ import { AlertCircle } from 'lucide-react'
 
 import type { Song } from '../../types'
 
+const FOCUS_RING = "focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d946ef]"
+
 const CARD_ACCENTS = [
   'from-blue-600/40 to-blue-900/60',
   'from-purple-600/40 to-purple-900/60',
@@ -57,7 +59,7 @@ export function SetlistBar() {
             <button
               onClick={() => handleSelect(song)}
               disabled={isError}
-              className={`group relative flex items-center gap-3 shrink-0 px-3 py-2 min-w-[180px] max-w-[240px] transition-all overflow-hidden ${
+              className={`group relative flex items-center gap-3 shrink-0 px-3 py-2 min-w-[180px] max-w-[240px] transition-all overflow-hidden ${FOCUS_RING} ${
                 isActive
                   ? 'ring-1 ring-emerald-500/50 shadow-lg shadow-emerald-900/20'
                   : isError

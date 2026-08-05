@@ -1,22 +1,31 @@
-import { Play, Trash2, Download, Music2, Clock, Calendar, Disc } from "lucide-react"
+import { Play, Trash2, Download, Music2, Clock, Calendar, Disc, RotateCcw } from "lucide-react"
 import type { Song, ImportJob } from "../../../types"
-import { formatDuration } from "../../../utils/format"
+import { formatDuration, songStatusLabel } from "../../../utils/format"
+
+const FOCUS_RING = "focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d946ef]"
 
 interface DetailsPanelProps {
   song: Song | null
   job?: ImportJob
+  /** Faux quand la bibliothèque n'a encore aucun chant : le message d'invite change. */
+  hasSongs: boolean
   onLoad: (song: Song) => void
   onDelete: (songId: string) => void
   onExport: (songId: string) => void
+  onRetry: (song: Song) => void
 }
 
-export function DetailsPanel({ song, job, onLoad, onDelete, onExport }: DetailsPanelProps) {
+export function DetailsPanel({ song, job, hasSongs, onLoad, onDelete, onExport, onRetry }: DetailsPanelProps) {
   if (!song) {
     return (
       <div className="flex flex-col items-center justify-center h-full text-center px-4">
         <Music2 className="w-12 h-12 text-[#404040] mb-3" />
-        <p className="text-sm text-[#9ca3af]">Sélectionnez un chant</p>
-        <p className="text-xs text-[#6b7280] mt-1">pour voir les détails</p>
+        <p className="text-sm text-[#9ca3af]">
+          {hasSongs ? 'Sélectionnez un chant' : 'Rien à afficher pour le moment'}
+        </p>
+        <p className="text-xs text-[#6b7280] mt-1">
+          {hasSongs ? 'pour voir les détails' : 'importez un chant pour commencer'}
+        </p>
       </div>
     )
   }
@@ -134,14 +143,14 @@ export function DetailsPanel({ song, job, onLoad, onDelete, onExport }: DetailsP
               <div className="space-y-1.5">
                 <div className="flex justify-between items-center">
                   <span className="text-xs text-[#d946ef] uppercase font-medium">
-                    {song.status}
+                    {songStatusLabel(song.status)}
                   </span>
                   <span className="text-xs text-[#9ca3af] font-mono">{progressPercent}%</span>
                 </div>
                 <div className="w-full bg-[#3a3a3a] rounded-sm h-1 overflow-hidden">
                   <div
                     className="bg-[#d946ef] h-1 transition-all"
-                    style={{ width: `${progressPercent}%` }}
+                    style={{ width: `${Math.max(2, progressPercent)}%` }}
                   />
                 </div>
               </div>
@@ -156,23 +165,15 @@ export function DetailsPanel({ song, job, onLoad, onDelete, onExport }: DetailsP
 
       {/* Actions Footer */}
       <div className="h-12 border-t border-[#404040] flex items-center gap-2 px-3 shrink-0">
-        <button
-          onClick={() => onLoad(song)}
-          disabled={!isReady}
-          className="flex-1 h-7 bg-[#d946ef] hover:bg-[#c026d3] disabled:bg-[#3a3a3a] disabled:text-[#6b7280] text-white text-sm font-medium rounded-sm transition-colors flex items-center justify-center gap-1.5"
-        >
-          <Play className="w-3 h-3" />
-          Charger
-        </button>
-
-        {isReady && (
+        {isError ? (
           <>
             <button
-              onClick={() => onExport(song.id)}
-              className="h-7 w-7 bg-[#3a3a3a] hover:bg-[#4a4a4a] text-[#9ca3af] hover:text-[#d1d5db] rounded-sm transition-colors flex items-center justify-center"
-              title="Exporter"
+              onClick={() => onRetry(song)}
+              className={`flex-1 h-7 bg-[#d946ef] hover:bg-[#c026d3] text-white text-sm font-medium rounded-sm transition-colors flex items-center justify-center gap-1.5 ${FOCUS_RING}`}
+              title="Choisir à nouveau le fichier : ce chant sera remplacé"
             >
-              <Download className="w-3 h-3" />
+              <RotateCcw className="w-3 h-3" />
+              Réessayer
             </button>
 
             <button
@@ -181,11 +182,47 @@ export function DetailsPanel({ song, job, onLoad, onDelete, onExport }: DetailsP
                   onDelete(song.id)
                 }
               }}
-              className="h-7 w-7 bg-[#3a3a3a] hover:bg-[#ff6b35]/20 text-[#9ca3af] hover:text-[#ff6b35] rounded-sm transition-colors flex items-center justify-center"
+              className={`h-7 w-7 bg-[#3a3a3a] hover:bg-[#ff6b35]/20 text-[#9ca3af] hover:text-[#ff6b35] rounded-sm transition-colors flex items-center justify-center ${FOCUS_RING}`}
               title="Supprimer"
             >
               <Trash2 className="w-3 h-3" />
             </button>
+          </>
+        ) : (
+          <>
+            <button
+              onClick={() => onLoad(song)}
+              disabled={!isReady}
+              title={isProcessing ? 'Séparation en cours' : undefined}
+              className={`flex-1 h-7 bg-[#d946ef] hover:bg-[#c026d3] disabled:bg-[#3a3a3a] disabled:text-[#6b7280] disabled:cursor-not-allowed text-white text-sm font-medium rounded-sm transition-colors flex items-center justify-center gap-1.5 ${FOCUS_RING}`}
+            >
+              <Play className="w-3 h-3" />
+              Charger
+            </button>
+
+            {isReady && (
+              <>
+                <button
+                  onClick={() => onExport(song.id)}
+                  className={`h-7 w-7 bg-[#3a3a3a] hover:bg-[#4a4a4a] text-[#9ca3af] hover:text-[#d1d5db] rounded-sm transition-colors flex items-center justify-center ${FOCUS_RING}`}
+                  title="Exporter"
+                >
+                  <Download className="w-3 h-3" />
+                </button>
+
+                <button
+                  onClick={() => {
+                    if (confirm('Supprimer ce chant ?')) {
+                      onDelete(song.id)
+                    }
+                  }}
+                  className={`h-7 w-7 bg-[#3a3a3a] hover:bg-[#ff6b35]/20 text-[#9ca3af] hover:text-[#ff6b35] rounded-sm transition-colors flex items-center justify-center ${FOCUS_RING}`}
+                  title="Supprimer"
+                >
+                  <Trash2 className="w-3 h-3" />
+                </button>
+              </>
+            )}
           </>
         )}
       </div>

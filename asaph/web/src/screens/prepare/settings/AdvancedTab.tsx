@@ -10,6 +10,7 @@ import { ChevronDown, ChevronRight } from 'lucide-react'
 import type { AppSettings } from '../../../types'
 import { Field, NumberInput, Select, SectionTitle } from './fields'
 import type { SettingsUpdater } from './GeneralTab'
+import { PreloadSection } from './PreloadSection'
 
 const COULEURS_STEMS: { key: keyof AppSettings; label: string }[] = [
   { key: 'stem_color_vocals', label: 'Voix' },
@@ -36,7 +37,8 @@ function Repli({ titre, children }: { titre: string; children: React.ReactNode }
     <div className="border-b border-white/5">
       <button
         onClick={() => setOuvert(!ouvert)}
-        className="w-full flex items-center gap-2 py-3 text-left text-[#9999bb] hover:text-white transition-colors"
+        aria-expanded={ouvert}
+        className="w-full flex items-center gap-2 py-3 text-left text-[#9999bb] hover:text-white transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-emerald-500 focus-visible:ring-inset"
       >
         {ouvert ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
         <span className="text-xs uppercase tracking-wide font-bold">{titre}</span>
@@ -129,11 +131,14 @@ export function AdvancedTab({
               type="color"
               value={settings[key] as string}
               onChange={(e) => updateSetting(key, e.target.value as AppSettings[typeof key])}
-              className="w-10 h-7 rounded cursor-pointer bg-transparent border border-white/10"
+              aria-label={`Couleur de la piste ${label}`}
+              className="w-10 h-7 rounded cursor-pointer bg-transparent border border-white/10 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-emerald-500"
             />
           </Field>
         ))}
       </Repli>
+
+      <PreloadSection settings={settings} updateSetting={updateSetting} />
 
       <SectionTitle>Raccourcis clavier de l'écran JOUER</SectionTitle>
       <div className="text-[11px] text-[#9999bb] font-mono space-y-1">

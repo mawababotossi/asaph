@@ -70,7 +70,7 @@ export function Toggle({ value, onChange }: { value: boolean; onChange: (v: bool
       role="switch"
       aria-checked={value}
       onClick={() => onChange(!value)}
-      className={`w-10 h-5 rounded-full transition-colors ${value ? 'bg-emerald-500' : 'bg-[#2a2a4a]'}`}
+      className={`w-10 h-5 rounded-full transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-emerald-500 focus-visible:ring-offset-1 focus-visible:ring-offset-[#111122] ${value ? 'bg-emerald-500' : 'bg-[#2a2a4a]'}`}
     >
       <div
         className={`w-4 h-4 bg-white rounded-full shadow transform transition-transform ${

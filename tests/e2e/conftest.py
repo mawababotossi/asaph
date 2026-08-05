@@ -61,6 +61,11 @@ def asaph_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path
     """
     data_dir = tmp_path / "asaph-data"
     monkeypatch.setenv("ASAPH_DATA_DIR", str(data_dir))
+    # L'ouvrier de séparation ne doit pas partir en sous-processus ici : il y
+    # ferait une *vraie* séparation, la simulation de `fake_separation` ne
+    # valant que dans ce processus-ci. Les tests le font tourner eux-mêmes, via
+    # la fixture `separer`.
+    monkeypatch.setenv("ASAPH_WORKER_AUTOSTART", "0")
     get_settings.cache_clear()
 
     settings = get_settings()
@@ -87,19 +92,7 @@ def audio_file(tmp_path: Path) -> Path:
     spectral pour que MFCC, chroma et détection de tempo produisent un résultat
     plutôt qu'un cas dégénéré.
     """
-    path = tmp_path / "chant-test.wav"
-    subprocess.run(
-        [
-            "ffmpeg", "-y", "-loglevel", "error",
-            "-f", "lavfi", "-i", "anoisesrc=duration=5:color=pink:amplitude=0.4",
-            "-ac", "2", "-ar", "44100",
-            str(path),
-        ],
-        check=True,
-        capture_output=True,
-    )
-    assert path.stat().st_size > 0
-    return path
+    return _bruit_rose(tmp_path / "chant-test.wav")
 
 
 @pytest.fixture
@@ -144,6 +137,73 @@ def fake_separation(monkeypatch: pytest.MonkeyPatch) -> Callable[[], int]:
     # du module `stem_separator` qui sera résolu.
     monkeypatch.setattr(stem_separator, "separate", _fake_separate)
     return lambda: calls["n"]
+
+
+def _bruit_rose(path: Path, *, graine: int = 0) -> Path:
+    """Écrit cinq secondes de bruit rose. La graine change l'empreinte du fichier."""
+    subprocess.run(
+        [
+            "ffmpeg", "-y", "-loglevel", "error",
+            "-f", "lavfi",
+            "-i", f"anoisesrc=duration=5:color=pink:amplitude=0.4:seed={graine}",
+            "-ac", "2", "-ar", "44100",
+            str(path),
+        ],
+        check=True,
+        capture_output=True,
+    )
+    assert path.stat().st_size > 0
+    return path
+
+
+@pytest.fixture
+def autre_audio_file(tmp_path: Path) -> Path:
+    """Un second WAV, différent du premier.
+
+    Nécessaire depuis que l'import déduplique par empreinte : réimporter deux
+    fois le même fichier ne crée plus deux chants, ce qui est précisément le
+    but — mais rend inutilisable un test qui comptait là-dessus.
+    """
+    return _bruit_rose(tmp_path / "autre-chant.wav", graine=1)
+
+
+@pytest.fixture
+def fichiers_audio(tmp_path: Path) -> Callable[[int], list[Path]]:
+    """Fabrique N fichiers audio distincts, pour les tests d'import par lot."""
+
+    def _fabriquer(combien: int) -> list[Path]:
+        return [
+            _bruit_rose(tmp_path / f"lot-{i}.wav", graine=100 + i) for i in range(combien)
+        ]
+
+    return _fabriquer
+
+
+@pytest.fixture
+def separer() -> Callable[..., int]:
+    """Fait tourner l'ouvrier de séparation dans ce processus, à la demande.
+
+    Le serveur n'en démarre pas ici (voir `asaph_home`) : c'est le test qui
+    décide quand la file avance. Deux bénéfices — la séparation simulée
+    s'applique, et le test n'attend jamais un ouvrier au lieu d'un résultat.
+
+    `asyncio.run` ouvre sa propre boucle et ses propres connexions sur le même
+    fichier SQLite : exactement la situation de production, deux acteurs autour
+    d'une base partagée.
+    """
+    import asyncio
+
+    from asaph.worker import run
+
+    async def _boucle(jobs: int, timeout: float) -> int:
+        # Borne de sécurité : `run` attendrait indéfiniment une file qui ne se
+        # remplit jamais. Un test qui échoue doit le dire, pas se figer.
+        return await asyncio.wait_for(run(max_jobs=jobs, idle_poll=0.01), timeout)
+
+    def _travailler(jobs: int = 1, timeout: float = 120.0) -> int:
+        return asyncio.run(_boucle(jobs, timeout))
+
+    return _travailler
 
 
 @pytest.fixture

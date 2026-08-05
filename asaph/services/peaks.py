@@ -25,6 +25,11 @@ log = logging.getLogger(__name__)
 # que la forme d'onde affichée reste la même qu'avant le changement de moteur.
 PEAKS_SAMPLE_RATE = 22050
 
+# Nombre de points demandé par le front. Partagé avec la route et avec la
+# génération à l'import, pour que le fichier produit d'avance soit exactement
+# celui qui sera réclamé — sinon on paie le calcul deux fois.
+DEFAULT_PEAKS_SAMPLES = 800
+
 _INT16_FULL_SCALE = 32768.0
 
 

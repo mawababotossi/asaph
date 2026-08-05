@@ -10,6 +10,8 @@ import type { PadFile, PadPack } from '../../../types'
 
 const NOTES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B']
 
+const FOCUS_RING = "focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-emerald-500"
+
 export function PackDetail({
   pack,
   padFiles,
@@ -77,7 +79,7 @@ export function PackDetail({
     <div className="flex flex-col">
       <button
         onClick={onBack}
-        className="flex items-center gap-1 text-[#9999bb] hover:text-white text-xs mb-4 self-start transition-colors"
+        className={`flex items-center gap-1 text-[#9999bb] hover:text-white text-xs mb-4 self-start transition-colors rounded ${FOCUS_RING}`}
       >
         <ChevronLeft className="h-4 w-4" />
         Retour aux packs
@@ -118,7 +120,7 @@ export function PackDetail({
                     <button
                       onClick={() => basculerApercu(fichier.id)}
                       aria-label={enLecture ? `Arrêter ${note}` : `Écouter ${note}`}
-                      className={`w-6 h-6 rounded-full flex items-center justify-center transition-colors ${
+                      className={`w-6 h-6 rounded-full flex items-center justify-center transition-colors ${FOCUS_RING} ${
                         enLecture
                           ? 'bg-emerald-500 text-black'
                           : 'bg-white/10 text-emerald-400 hover:bg-emerald-500/20'
@@ -129,7 +131,7 @@ export function PackDetail({
                     <button
                       onClick={() => deletePadFile(fichier.id)}
                       aria-label={`Supprimer le fichier de ${note}`}
-                      className="text-red-400 hover:bg-red-500/20 p-1 rounded transition-colors"
+                      className={`text-red-400 hover:bg-red-500/20 p-1 rounded transition-colors ${FOCUS_RING}`}
                     >
                       <Trash2 className="h-3 w-3" />
                     </button>
@@ -139,7 +141,7 @@ export function PackDetail({
                 <button
                   onClick={() => choisirFichier(note)}
                   aria-label={`Envoyer un fichier pour ${note}`}
-                  className="text-[#666688] hover:text-emerald-400 hover:bg-white/5 p-1.5 rounded transition-colors"
+                  className={`text-[#666688] hover:text-emerald-400 hover:bg-white/5 p-1.5 rounded transition-colors ${FOCUS_RING}`}
                 >
                   <Upload className="h-4 w-4" />
                 </button>

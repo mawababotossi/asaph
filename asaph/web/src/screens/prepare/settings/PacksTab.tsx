@@ -67,16 +67,20 @@ export function PacksTab({
     <div className="flex flex-col gap-2">
       <button
         onClick={creerPack}
-        className="flex items-center justify-center gap-2 py-3 border border-dashed border-white/15 rounded text-[#9999bb] hover:bg-white/5 transition-colors text-xs"
+        className="flex items-center justify-center gap-2 py-3 border border-dashed border-white/15 rounded text-[#9999bb] hover:bg-white/5 transition-colors text-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-emerald-500"
       >
         <Plus className="h-4 w-4" />
         Nouveau pack
       </button>
 
       {padPacks.length === 0 ? (
-        <p className="text-[#555577] text-xs text-center py-4">
-          Aucun pack. Le pad utilise le synthé intégré.
-        </p>
+        <div className="flex flex-col items-center gap-1.5 text-center py-6 px-3 rounded border border-white/5 bg-[#1a1a2e]">
+          <Music className="h-5 w-5 text-[#555577]" />
+          <p className="text-[#9999bb] text-xs">Aucun pack pour le moment</p>
+          <p className="text-[#555577] text-[10px] max-w-[220px]">
+            Le pad utilise le synthé intégré tant qu'aucun pack n'est créé.
+          </p>
+        </div>
       ) : (
         padPacks.map((p) => {
           const nombre = padFiles.filter((f) => f.pack_id === p.id).length
@@ -101,7 +105,7 @@ export function PacksTab({
                   supprimerPack(p.id)
                 }}
                 aria-label={`Supprimer le pack ${p.name}`}
-                className="text-red-400 hover:bg-red-500/20 p-1.5 rounded transition-colors shrink-0"
+                className="text-red-400 hover:bg-red-500/20 p-1.5 rounded transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-emerald-500"
               >
                 <Trash2 className="h-3.5 w-3.5" />
               </button>

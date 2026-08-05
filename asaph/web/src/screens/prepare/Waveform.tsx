@@ -13,6 +13,8 @@ const STEM_COLORS: Record<StemName, { wave: string; progress: string }> = {
   other:   { wave: 'rgba(251, 191, 36, 0.5)',  progress: '#fbbf24' },  // Yellow
 }
 
+const FOCUS_RING = "focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d946ef]"
+
 const STEM_LABELS: Record<StemName, string> = {
   vocals: 'VOX',
   drums: 'DRM',
@@ -247,7 +249,8 @@ function TrackSelector() {
             <button
               key={stem}
               onClick={() => toggleMute(stem)}
-              className={`flex items-center gap-1.5 px-2 py-0.5 rounded-sm text-[10px] font-bold uppercase tracking-wide transition-all shrink-0 ${
+              aria-pressed={!isMuted}
+              className={`flex items-center gap-1.5 px-2 py-0.5 rounded-sm text-[10px] font-bold uppercase tracking-wide transition-all shrink-0 ${FOCUS_RING} ${
                 isMuted
                   ? 'bg-[#3a3a3a] text-[#6b7280] opacity-50'
                   : 'bg-[#3a3a3a] text-[#d1d5db] hover:bg-[#4a4a4a]'
@@ -263,7 +266,11 @@ function TrackSelector() {
         })}
       </div>
 
-      <button className="text-[10px] bg-[#3a3a3a] text-[#d1d5db] px-2 py-1 rounded-sm font-bold hover:bg-[#4a4a4a]">
+      {/* Contrôle sans action branchée : désactivé plutôt que faussement cliquable. */}
+      <button
+        disabled
+        className="text-[10px] bg-[#3a3a3a] text-[#d1d5db] px-2 py-1 rounded-sm font-bold opacity-40 cursor-not-allowed"
+      >
         LAYOUT
       </button>
     </div>

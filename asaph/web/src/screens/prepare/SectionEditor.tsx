@@ -5,6 +5,9 @@ import type { SongSection } from '../../types'
 
 const SECTION_TYPES = ['auto', 'manual', 'intro', 'verse', 'chorus', 'bridge', 'outro']
 
+// Même anneau que les champs du panneau (focus:ring-emerald-500 sur les inputs).
+const FOCUS_RING = "focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-emerald-500"
+
 export function SectionEditor({ onClose }: { onClose: () => void }) {
   const sections = usePlayerStore(state => state.currentSongSections)
   const addSection = usePlayerStore(state => state.addSection)
@@ -52,7 +55,7 @@ export function SectionEditor({ onClose }: { onClose: () => void }) {
     <div className="fixed right-0 top-14 bottom-0 w-80 bg-[#111122] border-l border-white/5 shadow-2xl z-50 flex flex-col pt-0 text-left">
       <div className="flex items-center justify-between p-3 border-b border-white/5 bg-[#1a1a2e]">
         <h3 className="text-white/90 text-sm font-bold uppercase tracking-wider">Éditeur de Sections</h3>
-        <button onClick={onClose} className="text-[#8b8baa] hover:text-white transition-colors">
+        <button onClick={onClose} aria-label="Fermer" className={`text-[#8b8baa] hover:text-white transition-colors rounded ${FOCUS_RING}`}>
           <X className="h-4 w-4" />
         </button>
       </div>
@@ -71,7 +74,17 @@ export function SectionEditor({ onClose }: { onClose: () => void }) {
             key={s.id}
             ref={el => { refs.current[s.id] = el }}
             onClick={() => setSelectedSection(s.id)}
-            className={`bg-[#1a1a2e] rounded p-2 flex flex-col gap-2 border transition-all cursor-pointer ${
+            tabIndex={0}
+            onKeyDown={(e) => {
+              // Uniquement sur la carte elle-même : les inputs enfants gardent
+              // Entrée/Espace pour la saisie.
+              if (e.target !== e.currentTarget) return
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault()
+                setSelectedSection(s.id)
+              }
+            }}
+            className={`bg-[#1a1a2e] rounded p-2 flex flex-col gap-2 border transition-all cursor-pointer ${FOCUS_RING} ${
               isSelected ? 'border-emerald-500/60 shadow-[0_0_0_1px_rgba(16,185,129,0.4)]' : 'border-white/5'
             }`}
           >
@@ -87,11 +100,13 @@ export function SectionEditor({ onClose }: { onClose: () => void }) {
                 value={s.color || '#6b46c1'}
                 onChange={e => handleUpdate(s.id, 'color', e.target.value)}
                 title="Couleur de la section"
-                className="w-7 h-7 rounded cursor-pointer bg-transparent border border-white/10"
+                aria-label="Couleur de la section"
+                className={`w-7 h-7 rounded cursor-pointer bg-transparent border border-white/10 ${FOCUS_RING}`}
               />
               <button
                 onClick={() => deleteSection(s.id)}
-                className="text-red-400 hover:bg-red-500/20 p-1 rounded transition-colors"
+                aria-label={`Supprimer la section ${s.label}`}
+                className={`text-red-400 hover:bg-red-500/20 p-1 rounded transition-colors ${FOCUS_RING}`}
                 title="Supprimer"
               >
                 <Trash2 className="h-3 w-3" />
@@ -136,7 +151,7 @@ export function SectionEditor({ onClose }: { onClose: () => void }) {
 
         <button 
           onClick={handleAdd}
-          className="mt-2 flex items-center justify-center gap-1.5 bg-[#2a2a4a] hover:bg-[#333355] text-white/80 py-2 border border-dashed border-white/20 rounded text-xs transition-colors font-bold"
+          className={`mt-2 flex items-center justify-center gap-1.5 bg-[#2a2a4a] hover:bg-[#333355] text-white/80 py-2 border border-dashed border-white/20 rounded text-xs transition-colors font-bold ${FOCUS_RING}`}
         >
           <Plus className="h-3 w-3" /> AJOUTER À T={currentTime.toFixed(1)}s
         </button>
@@ -146,7 +161,7 @@ export function SectionEditor({ onClose }: { onClose: () => void }) {
          <button 
             onClick={handleRedetect}
             disabled={isRedetecting}
-            className="flex items-center justify-center gap-2 bg-indigo-600/20 hover:bg-indigo-600/40 text-indigo-300 py-2 border border-indigo-500/30 rounded text-[10px] font-bold transition-colors w-full"
+            className={`flex items-center justify-center gap-2 bg-indigo-600/20 hover:bg-indigo-600/40 text-indigo-300 py-2 border border-indigo-500/30 rounded text-[10px] font-bold transition-colors w-full disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-indigo-600/20 ${FOCUS_RING}`}
          >
             <RefreshCw className={`h-3 w-3 ${isRedetecting ? 'animate-spin' : ''}`} />
             RE-DETECTER AUTO

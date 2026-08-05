@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 
 import pytest
 
-from asaph.models import BandCue, Song, SongSection, SongStatus, CueType
+from asaph.models import BandCue, BeatGrid, Song, SongSection, SongStatus, CueType
 from asaph.repositories.song_repo import SongRepository
 from asaph.core.errors import SongNotFoundError
 
@@ -363,6 +363,70 @@ async def test_update_cues(song_repo: SongRepository):
     assert len(retrieved.cues) == 2
     assert retrieved.cues[0].type == CueType.drum_break
     assert retrieved.cues[1].message == "Build up"
+
+
+@pytest.mark.unit
+async def test_beatgrid_absente_par_defaut(song_repo: SongRepository):
+    """✅ Un chant sans grille en garde une absente, pas une grille vide.
+
+    La distinction porte du sens jusque dans l'interface : « pas encore
+    détectée » propose une détection, « détectée sans résultat » n'en propose
+    pas.
+    """
+    song = create_test_song()
+    await song_repo.create(song)
+
+    assert (await song_repo.get_by_id(song.id)).beatgrid is None
+
+
+@pytest.mark.unit
+async def test_create_song_with_beatgrid(song_repo: SongRepository):
+    """✅ Création avec grille rythmique (JSON serialization)."""
+    song = create_test_song(
+        beatgrid=BeatGrid(
+            bpm=120.0,
+            time_signature=4,
+            beats=[0.0, 0.5, 1.0, 1.5],
+            downbeats=[0.0],
+        )
+    )
+    await song_repo.create(song)
+
+    retrieved = await song_repo.get_by_id(song.id)
+    assert retrieved.beatgrid is not None
+    assert retrieved.beatgrid.bpm == 120.0
+    assert retrieved.beatgrid.beats == [0.0, 0.5, 1.0, 1.5]
+    assert retrieved.beatgrid.downbeats == [0.0]
+    assert retrieved.beatgrid.source == "auto"
+
+
+@pytest.mark.unit
+async def test_update_beatgrid(song_repo: SongRepository):
+    """✅ Mise à jour de la grille, correction manuelle comprise."""
+    song = create_test_song()
+    await song_repo.create(song)
+
+    await song_repo.update_beatgrid(
+        song.id,
+        BeatGrid(bpm=76.5, time_signature=3, beats=[1.0, 1.8], downbeats=[1.0], source="manual"),
+    )
+
+    retrieved = await song_repo.get_by_id(song.id)
+    assert retrieved.beatgrid is not None
+    assert retrieved.beatgrid.bpm == 76.5
+    assert retrieved.beatgrid.time_signature == 3
+    assert retrieved.beatgrid.source == "manual"
+
+
+@pytest.mark.unit
+async def test_update_beatgrid_none_efface(song_repo: SongRepository):
+    """✅ Poser `None` remet le chant dans l'état « aucune grille »."""
+    song = create_test_song(beatgrid=BeatGrid(bpm=120.0, beats=[0.0], downbeats=[0.0]))
+    await song_repo.create(song)
+
+    await song_repo.update_beatgrid(song.id, None)
+
+    assert (await song_repo.get_by_id(song.id)).beatgrid is None
 
 
 @pytest.mark.unit

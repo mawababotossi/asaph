@@ -1,4 +1,9 @@
-import type { Song, ImportJob, FadeUpdate, MixerState, SongSection, BandCue, PadFile, PadPack, EngineStatus, EngineInstallEvent } from '../types';
+import type { Song, ImportJob, ImportResult, FadeUpdate, MixerState, SongSection, BandCue, BeatGridData, PadFile, PadPack, EngineStatus, EngineInstallEvent, PreflightServeur, RemotePairing } from '../types';
+import { FileEcriture, estUnePanneReseau } from './fileEcriture';
+import type { Ecriture } from './fileEcriture';
+
+/** Entêtes d'un corps JSON. Répétées à l'identique une dizaine de fois auparavant. */
+const JSON_HEADERS = { 'Content-Type': 'application/json' };
 
 /**
  * Couche API centralisée communiquant avec le backend FastAPI Asaph.
@@ -6,15 +11,72 @@ import type { Song, ImportJob, FadeUpdate, MixerState, SongSection, BandCue, Pad
 class ApiClient {
   private baseUrl = '/api';
 
+  /**
+   * Les écritures que le réseau n'a pas laissées partir.
+   *
+   * Vit ici et non dans le store : c'est le client qui sait laquelle de ses
+   * méthodes est rejouable, et lui seul sait la refaire partir à l'identique.
+   */
+  private readonly file = new FileEcriture();
+
   private async fetch<T>(endpoint: string, options?: RequestInit): Promise<T> {
     const response = await fetch(`${this.baseUrl}${endpoint}`, options);
     const data = await response.json();
-    
+
     if (!response.ok) {
       throw new Error(data.detail || data.error || 'Erreur API');
     }
-    
+
     return data;
+  }
+
+  /**
+   * Une écriture dont personne n'attend le résultat.
+   *
+   * Si le serveur est absent, elle est mise de côté au lieu d'échouer : c'est
+   * ce qui permet de continuer à régler le mixage et les sections pendant que
+   * le backend est arrêté. Un refus du serveur, lui, reste une erreur — la
+   * rejouer le ferait refuser à l'identique pour toujours.
+   */
+  private async ecrire(endpoint: string, methode: string, corps?: unknown): Promise<void> {
+    const body = corps === undefined ? null : JSON.stringify(corps);
+    try {
+      await this.fetch(endpoint, {
+        method: methode,
+        ...(body === null ? {} : { headers: JSON_HEADERS, body }),
+      });
+    } catch (erreur) {
+      if (!estUnePanneReseau(erreur)) throw erreur;
+      this.file.deposer({ methode, url: endpoint, corps: body });
+    }
+  }
+
+  /** Combien d'écritures attendent le retour du serveur. */
+  ecrituresEnAttente(): number {
+    return this.file.taille();
+  }
+
+  /**
+   * Fait repartir ce qui attendait.
+   *
+   * Une écriture refusée par le serveur — 404 sur un chant supprimé
+   * entre-temps — est considérée comme traitée : la garder bloquerait la file
+   * derrière elle indéfiniment.
+   */
+  async rejouerLesEcritures(): Promise<{ rejouees: number; restantes: number }> {
+    return this.file.rejouer(async (ecriture: Ecriture) => {
+      try {
+        await this.fetch(ecriture.url, {
+          method: ecriture.methode,
+          ...(ecriture.corps === null
+            ? {}
+            : { headers: JSON_HEADERS, body: ecriture.corps }),
+        });
+        return true;
+      } catch (erreur) {
+        return !estUnePanneReseau(erreur);
+      }
+    });
   }
 
   // --- Chants (Songs) ---
@@ -31,14 +93,33 @@ class ApiClient {
     await this.fetch(`/songs/${songId}`, { method: 'DELETE' });
   }
 
-  async importSong(file: File, title: string, artist: string, model: string = 'bs_roformer'): Promise<{ song_id: string; job_id: string }> {
+  async importSong(file: File, title: string, artist: string, model: string = 'bs_roformer'): Promise<ImportResult> {
     const formData = new FormData();
     formData.append('file', file);
     formData.append('title', title);
     formData.append('artist', artist);
     formData.append('model', model);
 
-    return this.fetch<{ song_id: string; job_id: string }>('/songs/import', {
+    return this.fetch<ImportResult>('/songs/import', {
+      method: 'POST',
+      body: formData,
+    });
+  }
+
+  /**
+   * Importe des stems déjà séparées — une archive de multitracks, ou les
+   * pistes en vrac.
+   *
+   * Aucun modèle n'est transmis : il n'y a rien à séparer, et c'est le seul
+   * chemin d'import qui fonctionne sur un poste sans moteur installé.
+   */
+  async importStems(files: File[], title: string, artist: string): Promise<ImportResult> {
+    const formData = new FormData();
+    for (const file of files) formData.append('files', file);
+    formData.append('title', title);
+    formData.append('artist', artist);
+
+    return this.fetch<ImportResult>('/songs/import-stems', {
       method: 'POST',
       body: formData,
     });
@@ -46,28 +127,22 @@ class ApiClient {
 
   // --- Métadonnées Audio ---
 
+  // Les cinq écritures suivantes passent par `ecrire` : ce sont exactement
+  // celles dont personne n'attend le résultat, donc celles qui peuvent être
+  // mises en file quand le serveur est arrêté. `addSection` et `addCue` en
+  // sont volontairement exclues — elles rendent un identifiant fabriqué par
+  // le serveur, que rien ne peut inventer à sa place.
+
   async updateMixerState(songId: string, mixerState: MixerState): Promise<void> {
-    await this.fetch(`/songs/${songId}/mixer`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(mixerState),
-    });
+    await this.ecrire(`/songs/${songId}/mixer`, 'PUT', mixerState);
   }
 
   async updateFade(songId: string, fade: FadeUpdate): Promise<void> {
-    await this.fetch(`/songs/${songId}/fade`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(fade),
-    });
+    await this.ecrire(`/songs/${songId}/fade`, 'PUT', fade);
   }
 
   async updateSections(songId: string, sections: SongSection[]): Promise<void> {
-    await this.fetch(`/songs/${songId}/sections`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(sections),
-    });
+    await this.ecrire(`/songs/${songId}/sections`, 'PUT', sections);
   }
 
   async addSection(songId: string, section: Partial<SongSection>): Promise<SongSection> {
@@ -79,17 +154,11 @@ class ApiClient {
   }
 
   async updateSectionById(songId: string, sectionId: string, section: Partial<SongSection>): Promise<void> {
-    await this.fetch(`/songs/${songId}/sections/${sectionId}`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(section),
-    });
+    await this.ecrire(`/songs/${songId}/sections/${sectionId}`, 'PUT', section);
   }
 
   async deleteSectionById(songId: string, sectionId: string): Promise<void> {
-    await this.fetch(`/songs/${songId}/sections/${sectionId}`, {
-      method: 'DELETE',
-    });
+    await this.ecrire(`/songs/${songId}/sections/${sectionId}`, 'DELETE');
   }
 
   // --- Band Cues ---
@@ -103,25 +172,15 @@ class ApiClient {
   }
 
   async updateCues(songId: string, cues: BandCue[]): Promise<void> {
-    await this.fetch(`/songs/${songId}/cues`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(cues),
-    });
+    await this.ecrire(`/songs/${songId}/cues`, 'PUT', cues);
   }
 
   async updateCueById(songId: string, cueId: string, cue: Partial<BandCue>): Promise<void> {
-    await this.fetch(`/songs/${songId}/cues/${cueId}`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(cue),
-    });
+    await this.ecrire(`/songs/${songId}/cues/${cueId}`, 'PUT', cue);
   }
 
   async deleteCueById(songId: string, cueId: string): Promise<void> {
-    await this.fetch(`/songs/${songId}/cues/${cueId}`, {
-      method: 'DELETE',
-    });
+    await this.ecrire(`/songs/${songId}/cues/${cueId}`, 'DELETE');
   }
 
   async redetectSections(songId: string): Promise<SongSection[]> {
@@ -130,10 +189,46 @@ class ApiClient {
     });
   }
 
-  // --- Jobs ---
+  // --- Grille rythmique ---
+
+  /**
+   * Pose une grille corrigée à la main.
+   *
+   * `source` n'est pas transmis : le serveur refuse toute autre valeur que
+   * `manual` sur cette route, et c'est à lui de le décider — une grille qui
+   * passe par là vient forcément d'une correction.
+   */
+  async updateBeatgrid(songId: string, beatgrid: BeatGridData): Promise<BeatGridData> {
+    const { bpm, time_signature, beats, downbeats } = beatgrid;
+    return this.fetch<BeatGridData>(`/songs/${songId}/beatgrid`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ bpm, time_signature, beats, downbeats }),
+    });
+  }
+
+  async redetectBeatgrid(songId: string): Promise<BeatGridData> {
+    return this.fetch<BeatGridData>(`/songs/${songId}/beatgrid/redetect`, {
+      method: 'POST',
+    });
+  }
+
+  // --- File d'import ---
 
   async getJob(jobId: string): Promise<ImportJob> {
     return this.fetch<ImportJob>(`/jobs/${jobId}`);
+  }
+
+  /** La file complète : en attente et en cours, dans l'ordre de service. */
+  async getJobs(): Promise<ImportJob[]> {
+    return this.fetch<ImportJob[]>('/jobs');
+  }
+
+  /** Annule un import. Sans effet si la séparation vient de se terminer. */
+  async cancelJob(jobId: string): Promise<{ cancelled: boolean; reason?: string }> {
+    return this.fetch<{ cancelled: boolean; reason?: string }>(`/jobs/${jobId}`, {
+      method: 'DELETE',
+    });
   }
 
   // --- Bibliothèque (Library Export/Import) ---
@@ -170,6 +265,30 @@ class ApiClient {
 
   async getPreviewStatus(previewId: string): Promise<{ status: string; progress: number; error?: string }> {
     return this.fetch<{ status: string; progress: number; error?: string }>(`/previews/${previewId}/status`);
+  }
+
+  previewStemUrl(previewId: string, stemName: string): string {
+    return `${this.baseUrl}/previews/${previewId}/stems/${stemName}.ogg`;
+  }
+
+  // --- Télécommande ---
+
+  async getRemotePairing(): Promise<RemotePairing> {
+    return this.fetch<RemotePairing>('/remote/pairing');
+  }
+
+  async rotateRemoteCode(): Promise<{ code: string }> {
+    return this.fetch<{ code: string }>('/remote/pairing/rotate', { method: 'POST' });
+  }
+
+  // --- Pré-vol ---
+
+  /**
+   * Ce que seul le serveur peut constater : la place restante, et les stems
+   * réellement présents sur le disque.
+   */
+  async getPreflight(): Promise<PreflightServeur> {
+    return this.fetch<PreflightServeur>('/preflight');
   }
 
   // --- Settings ---
@@ -304,3 +423,45 @@ class ApiClient {
 }
 
 export const api = new ApiClient();
+
+/** Cadence des tentatives de renvoi tant qu'il reste quelque chose en attente. */
+export const INTERVALLE_REJEU_MS = 15_000;
+
+/**
+ * Fait repartir les écritures en attente dès que c'est possible.
+ *
+ * Deux déclencheurs, parce qu'aucun des deux ne suffit : l'évènement `online`
+ * du navigateur ne dit rien d'un serveur local arrêté puis relancé — la carte
+ * réseau n'a jamais bougé — et une interrogation périodique seule mettrait
+ * jusqu'à quinze secondes à réagir au retour d'un vrai réseau.
+ *
+ * L'appel initial n'est pas décoratif : après un crash, la file survit dans le
+ * stockage et personne d'autre ne viendrait la vider.
+ *
+ * @returns la fonction qui débranche le rejeu.
+ */
+export function rejouerAuRetourDuReseau(
+  intervalleMs: number = INTERVALLE_REJEU_MS,
+): () => void {
+  let enCours = false;
+
+  const tenter = async (): Promise<void> => {
+    if (enCours || api.ecrituresEnAttente() === 0) return;
+    enCours = true;
+    try {
+      await api.rejouerLesEcritures();
+    } finally {
+      enCours = false;
+    }
+  };
+
+  const horloge = setInterval(() => void tenter(), intervalleMs);
+  const surRetour = () => void tenter();
+  window.addEventListener('online', surRetour);
+  void tenter();
+
+  return () => {
+    clearInterval(horloge);
+    window.removeEventListener('online', surRetour);
+  };
+}

@@ -69,6 +69,7 @@ def separate(
     start_time: float | None = None,
     duration: float | None = None,
     on_progress: ProgressCallback | None = None,
+    should_stop: Callable[[], bool] | None = None,
 ) -> list[str]:
     """Separe un fichier audio/video en stems.
 
@@ -81,6 +82,9 @@ def separate(
         start_time: début du segment à traiter (secondes)
         duration: durée du segment à traiter (secondes)
         on_progress: callback(0.0-1.0) pour reporter la progression
+        should_stop: consulte pendant la separation deleguee ; vrai = arreter.
+            Sans effet quand la separation tourne dans ce processus : on ne
+            peut pas interrompre un modele au milieu d'un tenseur.
 
     Returns:
         Liste des noms de stems generes (ex: ["vocals", "drums", ...])
@@ -106,6 +110,7 @@ def separate(
                 "duration": duration,
             },
             on_progress=on_progress,
+            should_stop=should_stop,
         )
 
     model_name = model_name or config.STEM_MODEL

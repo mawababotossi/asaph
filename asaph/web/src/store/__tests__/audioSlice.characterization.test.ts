@@ -65,6 +65,24 @@ async function waitUntilReady(s: Store, timeoutMs = 2000): Promise<void> {
   }
 }
 
+/**
+ * Attend que **tous** les stems soient câblés, tardifs compris.
+ *
+ * Depuis le Lot 4, `isReady` ne signifie plus « les six stems sont là » mais
+ * « les stems audibles sont là » : les stems coupés arrivent dans une seconde
+ * vague. Les assertions qui décrivent le graphe complet portent donc sur l'état
+ * stabilisé, et c'est cette attente-là qu'il leur faut. Ce que ces tests
+ * vérifient n'a pas bougé d'un iota — seul le moment où le graphe est complet.
+ */
+async function waitUntilAllStems(s: Store, timeoutMs = 2000): Promise<void> {
+  await waitUntilReady(s, timeoutMs)
+  const deadline = Date.now() + timeoutMs
+  while (s.getState().pendingStems.length > 0) {
+    if (Date.now() > deadline) throw new Error('Les stems tardifs ne sont jamais arrivés')
+    await new Promise((r) => setTimeout(r, 5))
+  }
+}
+
 /** Laisse les promesses en attente se résoudre (autoplay, Tone.start, …). */
 async function flushMicrotasks(times = 5): Promise<void> {
   for (let i = 0; i < times; i++) await Promise.resolve()
@@ -91,7 +109,7 @@ describe('loadSong', () => {
     const song = makeSong()
 
     await store.getState().loadSong(song)
-    await waitUntilReady(store)
+    await waitUntilAllStems(store)
 
     const state = store.getState()
 
@@ -100,8 +118,14 @@ describe('loadSong', () => {
     expect(state.loadingProgress).toBe(1)
     expect(state.duration).toBe(song.duration)
 
-    // Un conteneur Players, un PanVol par stem, un Volume master.
-    expect(toneRegistry().created('Players')).toBe(1)
+    // Un PanVol par stem et un Volume master : inchangé depuis le Lot 0.
+    //
+    // Les conteneurs `Players` sont deux depuis le Lot 4, un par vague de
+    // chargement — `vocals` est muté par défaut, il arrive donc en second. Ce
+    // compte est le seul chiffre de ce test qui décrit l'implémentation plutôt
+    // que le comportement ; il est là parce que le conteneur est l'objet dont
+    // la libération conditionne celle des buffers.
+    expect(toneRegistry().created('Players')).toBe(2)
     expect(toneRegistry().created('PanVol')).toBe(6)
     expect(toneRegistry().created('Volume')).toBe(1)
 
@@ -137,7 +161,7 @@ describe('loadSong', () => {
 
   it('mute vocals par défaut — le worship leader chante lui-même', async () => {
     await store.getState().loadSong(makeSong())
-    await waitUntilReady(store)
+    await waitUntilAllStems(store)
 
     const { stems } = store.getState()
     expect(stems.vocals.muted).toBe(true)
@@ -163,7 +187,7 @@ describe('loadSong', () => {
     })
 
     await store.getState().loadSong(song)
-    await waitUntilReady(store)
+    await waitUntilAllStems(store)
 
     const state = store.getState()
     expect(state.stems.drums.volume).toBe(40)
@@ -324,14 +348,32 @@ describe('seek et navigation par section', () => {
     expect(Tone.Transport.seconds).toBe(48)
   })
 
-  it('queueSection saute immédiatement en mode "immediate"', async () => {
+  /**
+   * Seule assertion de comportement modifiée par le Lot 5, et volontairement.
+   *
+   * Un saut pendant la lecture passe désormais par le raccord : le master
+   * descend au silence, la tête de lecture bouge, le master remonte. Le
+   * déplacement arrive donc 25 ms après l'ordre au lieu d'être synchrone.
+   * L'écart est en dessous du seuil de perception, et c'est le prix du clic en
+   * moins — voir `SPLICE_FADE_SECONDS`. À l'arrêt, rien n'a changé : le test
+   * précédent le vérifie toujours sans avancer la moindre minuterie.
+   */
+  it('queueSection saute immédiatement en mode "immediate", après le raccord', async () => {
     store.setState({ settings: { ...store.getState().settings, section_nav_mode: 'immediate' } })
     await store.getState().togglePlay()
 
-    store.getState().queueSection('chorus1')
+    vi.useFakeTimers()
+    try {
+      store.getState().queueSection('chorus1')
 
-    expect(Tone.Transport.seconds).toBe(48)
-    expect(store.getState().queuedSectionId).toBeNull()
+      expect(store.getState().queuedSectionId).toBeNull()
+      expect(store.getState().currentTime).toBe(48)
+
+      vi.advanceTimersByTime(25)
+      expect(Tone.Transport.seconds).toBe(48)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('_updateTime met à jour la section active à partir de la position du Transport', () => {
@@ -363,7 +405,7 @@ describe('seek et navigation par section', () => {
 describe('toggleMute', () => {
   beforeEach(async () => {
     await store.getState().loadSong(makeSong())
-    await waitUntilReady(store)
+    await waitUntilAllStems(store)
   })
 
   it('coupe et rétablit un stem, nœud compris', () => {
@@ -408,7 +450,7 @@ describe('toggleMute', () => {
 describe('toggleSolo', () => {
   beforeEach(async () => {
     await store.getState().loadSong(makeSong())
-    await waitUntilReady(store)
+    await waitUntilAllStems(store)
   })
 
   it('un solo coupe tous les autres stems sans modifier leur état "muted"', () => {
@@ -455,7 +497,7 @@ describe('toggleSolo', () => {
 describe('changement de chant', () => {
   it('libère intégralement le graphe du chant précédent', async () => {
     await store.getState().loadSong(makeSong({ id: 'a' }))
-    await waitUntilReady(store)
+    await waitUntilAllStems(store)
 
     const premierGraphe = graph()
     const firstNodes = [
@@ -464,7 +506,7 @@ describe('changement de chant', () => {
     ]
 
     await store.getState().loadSong(makeSong({ id: 'b' }))
-    await waitUntilReady(store)
+    await waitUntilAllStems(store)
 
     for (const node of firstNodes) {
       expect(node.disposed, 'un nœud du chant précédent survit').toBe(true)
@@ -479,7 +521,7 @@ describe('changement de chant', () => {
   it('libère les PanVol et le Volume après dix chargements successifs', async () => {
     for (let i = 0; i < 10; i++) {
       await store.getState().loadSong(makeSong({ id: `song-${i}` }))
-      await waitUntilReady(store)
+      await waitUntilAllStems(store)
     }
 
     expect(toneRegistry().created('PanVol')).toBe(60)
@@ -504,12 +546,14 @@ describe('changement de chant', () => {
   it('ne laisse survivre que le conteneur Players du chant courant', async () => {
     for (let i = 0; i < 10; i++) {
       await store.getState().loadSong(makeSong({ id: `song-${i}` }))
-      await waitUntilReady(store)
+      await waitUntilAllStems(store)
     }
 
-    expect(toneRegistry().created('Players')).toBe(10)
-    expect(toneRegistry().disposed('Players')).toBe(9)
-    expect(toneRegistry().alive('Players')).toBe(1)
+    // Deux conteneurs par chant depuis le Lot 4, un par vague. Ce qui est
+    // vérifié reste le même : aucun conteneur ne survit à son chant.
+    expect(toneRegistry().created('Players')).toBe(20)
+    expect(toneRegistry().disposed('Players')).toBe(18)
+    expect(toneRegistry().alive('Players')).toBe(2)
   })
 
   /**
@@ -520,10 +564,12 @@ describe('changement de chant', () => {
   it('après dix chargements, seuls les objets du chant courant sont vivants', async () => {
     for (let i = 0; i < 10; i++) {
       await store.getState().loadSong(makeSong({ id: `song-${i}` }))
-      await waitUntilReady(store)
+      await waitUntilAllStems(store)
     }
 
-    expect(toneRegistry().alive('Players')).toBe(1)
+    // Deux conteneurs, mais toujours six players enfants : le découpage en
+    // vagues répartit les stems, il n'en duplique aucun.
+    expect(toneRegistry().alive('Players')).toBe(2)
     expect(toneRegistry().alive('Player')).toBe(6)
     expect(toneRegistry().alive('PanVol')).toBe(6)
     expect(toneRegistry().alive('Volume')).toBe(1)

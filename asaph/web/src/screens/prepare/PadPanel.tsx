@@ -3,6 +3,8 @@ import { normalizeKey } from "../../store/padSlice"
 
 const ALL_KEYS = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B']
 
+const FOCUS_RING = "focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d946ef]"
+
 export function PadPanel() {
   const padVolume = usePlayerStore(s => s.padVolume)
   const setPadVolume = usePlayerStore(s => s.setPadVolume)
@@ -28,7 +30,7 @@ export function PadPanel() {
           <div className="grid grid-cols-4 gap-1">
             <button
               onClick={() => setPadKey(null)}
-              className={`col-span-4 h-7 text-[10px] font-bold rounded-sm transition-all flex items-center justify-center gap-1 ${
+              className={`col-span-4 h-7 text-[10px] font-bold rounded-sm transition-all flex items-center justify-center gap-1 ${FOCUS_RING} ${
                 padKey === null
                   ? 'bg-[#10b981] text-white'
                   : 'bg-[#3a3a3a] text-[#9ca3af] hover:bg-[#4a4a4a] hover:text-[#d1d5db]'
@@ -50,7 +52,7 @@ export function PadPanel() {
                 <button
                   key={k}
                   onClick={() => setPadKey(k)}
-                  className={`h-7 text-[10px] font-bold rounded-sm transition-all ${
+                  className={`h-7 text-[10px] font-bold rounded-sm transition-all ${FOCUS_RING} ${
                     padKey === k
                       ? 'bg-[#10b981] text-white'
                       : isSuggested
@@ -73,7 +75,7 @@ export function PadPanel() {
             <div className="flex flex-col gap-1">
               <button
                 onClick={() => setPadChordType('major')}
-                className={`px-1 h-7 text-[10px] font-bold rounded-sm transition-all ${
+                className={`px-1 h-7 text-[10px] font-bold rounded-sm transition-all ${FOCUS_RING} ${
                   padChordType === 'major'
                     ? 'bg-[#3b82f6] text-white'
                     : 'bg-[#3a3a3a] text-[#9ca3af] hover:bg-[#4a4a4a] hover:text-[#d1d5db]'
@@ -83,7 +85,7 @@ export function PadPanel() {
               </button>
               <button
                 onClick={() => setPadChordType('minor')}
-                className={`px-1 h-7 text-[10px] font-bold rounded-sm transition-all ${
+                className={`px-1 h-7 text-[10px] font-bold rounded-sm transition-all ${FOCUS_RING} ${
                   padChordType === 'minor'
                     ? 'bg-[#3b82f6] text-white'
                     : 'bg-[#3a3a3a] text-[#9ca3af] hover:bg-[#4a4a4a] hover:text-[#d1d5db]'
@@ -102,7 +104,7 @@ export function PadPanel() {
                 <button
                   key={p}
                   onClick={() => setPadPreset(p)}
-                  className={`px-2 h-7 text-[10px] font-bold rounded-sm uppercase transition-all ${
+                  className={`px-2 h-7 text-[10px] font-bold rounded-sm uppercase transition-all ${FOCUS_RING} ${
                     padPreset === p
                       ? 'bg-[#fbbf24] text-[#1e1e1e]'
                       : 'bg-[#3a3a3a] text-[#9ca3af] hover:bg-[#4a4a4a] hover:text-[#d1d5db]'
@@ -120,7 +122,10 @@ export function PadPanel() {
             <div className="flex items-center justify-center h-[calc(100%-1.25rem)]">
               <button
                 onClick={() => setPadAutoTransition(!padAutoTransition)}
-                className={`relative inline-flex h-4 w-7 items-center rounded-sm transition-colors ${padAutoTransition ? 'bg-[#10b981]' : 'bg-[#3a3a3a]'}`}
+                role="switch"
+                aria-checked={padAutoTransition}
+                aria-label="Transition automatique du pad"
+                className={`relative inline-flex h-4 w-7 items-center rounded-sm transition-colors ${FOCUS_RING} ${padAutoTransition ? 'bg-[#10b981]' : 'bg-[#3a3a3a]'}`}
               >
                 <span className={`inline-block h-2.5 w-2.5 transform rounded-sm bg-white transition-transform ${padAutoTransition ? 'translate-x-3.5' : 'translate-x-0.5'}`} />
               </button>
@@ -134,7 +139,7 @@ export function PadPanel() {
         <span className="text-[#9ca3af] text-[10px] font-medium uppercase tracking-wide">Vol</span>
 
         {/* Vertical Fader (mixer-style) */}
-        <div className="relative w-8 flex-1 flex items-end justify-center group">
+        <div className="relative w-8 flex-1 flex items-end justify-center group rounded-sm has-[:focus-visible]:ring-1 has-[:focus-visible]:ring-[#d946ef]">
           {/* Trough */}
           <div className="absolute inset-x-2.5 inset-y-3 bg-[#2a2a2a] rounded-sm flex items-end justify-center overflow-hidden border border-[#404040]">
             {/* Fill */}
@@ -162,6 +167,7 @@ export function PadPanel() {
             max={100}
             value={padVolume}
             onChange={(e) => setPadVolume(parseInt(e.target.value))}
+            aria-label="Volume du pad"
             className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
             style={{ writingMode: 'vertical-lr', direction: 'rtl' }}
           />

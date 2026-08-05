@@ -36,12 +36,13 @@ export function Mixer() {
               </span>
             </div>
 
-            {/* Buttons - same position as PanKnob */}
-            <div className="flex gap-1.5 opacity-50 pointer-events-none">
-              <button className="w-7 h-6 rounded-sm flex items-center justify-center bg-[#3a3a3a] text-[#9ca3af]">
+            {/* Buttons - same position as PanKnob. Placeholders décoratifs :
+                disabled les sort de l'ordre de tabulation, aria-hidden des lecteurs d'écran. */}
+            <div className="flex gap-1.5 opacity-50 pointer-events-none" aria-hidden="true">
+              <button disabled className="w-7 h-6 rounded-sm flex items-center justify-center bg-[#3a3a3a] text-[#9ca3af] cursor-not-allowed">
                 <Headphones className="w-3 h-3" />
               </button>
-              <button className="w-7 h-6 rounded-sm flex items-center justify-center bg-[#3a3a3a] text-[#9ca3af]">
+              <button disabled className="w-7 h-6 rounded-sm flex items-center justify-center bg-[#3a3a3a] text-[#9ca3af] cursor-not-allowed">
                 <Music className="w-3 h-3" />
               </button>
             </div>
@@ -50,6 +51,7 @@ export function Mixer() {
               value={masterVolume}
               onChange={setMasterVolume}
               color="#ff6b35"
+              ariaLabel="Volume master"
             />
 
             {/* Label and Value - same structure as channel strips */}

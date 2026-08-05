@@ -221,10 +221,13 @@ export class Player extends MockNode {
 
 export class Players extends MockNode {
   loaded = false
+  /** URLs reçues à la construction : c'est là qu'on voit si le cache a servi. */
+  readonly urls: Record<string, string>
   private readonly _players = new Map<string, Player>()
 
   constructor(options: { urls: Record<string, string>; onload?: () => void; [k: string]: unknown }) {
     super('Players')
+    this.urls = { ...(options.urls ?? {}) }
     // Les Player enfants sont créés immédiatement et déjà chargés : c'est le
     // conteneur qui porte l'asynchronisme, comme dans Tone.js.
     for (const name of Object.keys(options.urls ?? {})) {
@@ -280,6 +283,33 @@ export class Volume extends MockNode {
   constructor(volume = 0) {
     super('Volume')
     this.volume = new MockParam(volume)
+  }
+}
+
+/** Source de bruit du test de son. `type` est lu par les tests du pré-vol. */
+export class Noise extends MockNode {
+  type: string
+
+  constructor(options?: string | { type?: string }) {
+    super('Noise')
+    this.type = (typeof options === 'string' ? options : options?.type) ?? 'white'
+  }
+}
+
+/**
+ * Vumètre. Rend un niveau réglable par les tests plutôt qu'une vraie mesure :
+ * ce qui doit être vérifié, c'est que l'interface lit le mètre au bon moment,
+ * pas que Tone sache calculer des décibels.
+ */
+export class Meter extends MockNode {
+  static niveau = -Infinity
+
+  constructor() {
+    super('Meter')
+  }
+
+  getValue(): number {
+    return Meter.niveau
   }
 }
 
@@ -408,6 +438,59 @@ export const Destination = {
 }
 
 // ---------------------------------------------------------------------------
+// Contexte audio
+// ---------------------------------------------------------------------------
+
+/**
+ * Le `AudioContext` brut, tel que `SortieAudio` le voit.
+ *
+ * Il porte ce qui rend la résilience audio testable : un état qu'on peut faire
+ * tomber à `suspended` depuis un test, et un `resume()` dont on peut compter
+ * les appels ou forcer l'échec.
+ */
+export class MockAudioContext {
+  state: 'running' | 'suspended' | 'interrupted' | 'closed' = 'running'
+  resumeCalls = 0
+  /** Quand vrai, `resume()` rejette — le cas du réveil sans geste utilisateur. */
+  refuseResume = false
+
+  private readonly abonnes = new Set<() => void>()
+
+  addEventListener(type: string, handler: () => void): void {
+    if (type === 'statechange') this.abonnes.add(handler)
+  }
+
+  removeEventListener(_type: string, handler: () => void): void {
+    this.abonnes.delete(handler)
+  }
+
+  async resume(): Promise<void> {
+    this.resumeCalls += 1
+    if (this.refuseResume) throw new Error('resume refusé sans geste utilisateur')
+    this.passerA('running')
+  }
+
+  /** Force un état et prévient les abonnés, comme le ferait le navigateur. */
+  passerA(etat: MockAudioContext['state']): void {
+    this.state = etat
+    this.abonnes.forEach((handler) => handler())
+  }
+
+  reset(): void {
+    this.state = 'running'
+    this.resumeCalls = 0
+    this.refuseResume = false
+    this.abonnes.clear()
+  }
+}
+
+export const rawContext = new MockAudioContext()
+
+export function getContext() {
+  return { rawContext }
+}
+
+// ---------------------------------------------------------------------------
 // Fonctions de module
 // ---------------------------------------------------------------------------
 
@@ -458,4 +541,6 @@ export function resetToneMock(): void {
   Transport.reset()
   Destination.volume = new MockParam(0)
   Destination.mute = false
+  Meter.niveau = -Infinity
+  rawContext.reset()
 }

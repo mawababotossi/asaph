@@ -28,15 +28,19 @@ from .core.reconcile import find_orphans
 from .core.spa import SPAStaticFiles
 from .db.connection import get_db
 from .db.migrator import run_migrations
+from .repositories.job_repo import JobRepository
 from .routes import (
     engine,
+    events,
+    health,
     library,
     previews,
+    remote,
     settings as settings_routes,
     songs,
     stems,
-    system,
 )
+from .worker.supervisor import WorkerSupervisor
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(name)s] %(message)s")
 log = logging.getLogger(__name__)
@@ -75,8 +79,25 @@ async def lifespan(app: FastAPI):
                 len(orphans), ", ".join(orphans),
             )
 
+        # Un job laissé « en cours » par un arrêt brutal n'a plus d'ouvrier
+        # pour le finir. Le remettre en file ici, avant d'en démarrer un
+        # nouveau, est ce qui rend un import survivable à un crash.
+        repris, abandonnes = await JobRepository(db).recover_stale()
+        if repris:
+            log.info("%d import(s) interrompu(s) remis en file", len(repris))
+        if abandonnes:
+            log.warning("%d import(s) abandonné(s) définitivement", len(abandonnes))
+
+    worker = WorkerSupervisor(settings)
+    worker.start()
+    # Accessible aux routes : l'installation du moteur en cours de route
+    # (POST /api/engine/install) doit pouvoir démarrer un ouvrier sans
+    # attendre un redémarrage du serveur.
+    app.state.worker = worker
+
     log.info("Asaph démarre sur %s:%d", settings.host, settings.port)
     yield
+    await worker.stop()
     log.info("Asaph s'arrête")
 
 
@@ -122,13 +143,15 @@ async def asaph_error_handler(request: Request, exc: AsaphError):
 # Routers
 # ---------------------------------------------------------------------------
 
-app.include_router(system.router)
+app.include_router(health.router)
 app.include_router(engine.router)
 app.include_router(songs.router)
+app.include_router(events.router)
 app.include_router(stems.router)
 app.include_router(previews.router)
 app.include_router(library.router)
 app.include_router(settings_routes.router)
+app.include_router(remote.router)
 
 # Rétro-compatibilité : l'ancien endpoint POST /api/songs/preview
 # est maintenant dans previews.router sous /api/previews/
@@ -155,6 +178,32 @@ sur son propre port, avec le rechargement à chaud.</p>
 
 _settings = get_settings()
 _static_dir = _settings.static_dir
+
+_TELECOMMANDE_ABSENTE = """<!doctype html>
+<html lang="fr"><meta charset="utf-8"><title>Asaph — télécommande</title>
+<body style="font-family:system-ui;background:#000;color:#eee;padding:2rem;line-height:1.6">
+<h1>Télécommande non compilée</h1>
+<p>Compilez le front (<code>cd asaph/web &amp;&amp; npm run build</code>) puis rechargez.</p>
+</body></html>"""
+
+
+@app.get("/remote", include_in_schema=False)
+async def telecommande():
+    """Sert la page de télécommande, qui n'est pas l'application.
+
+    Elle a son propre point d'entrée et son propre HTML : c'est ce qui lui
+    permet de tenir en quelques kilo-octets sur un téléphone de 2019, là où le
+    bundle de l'application pèse plusieurs centaines. Le montage statique
+    renverrait `index.html` — d'où cette route, déclarée avant lui.
+    """
+    from fastapi.responses import FileResponse
+
+    if _static_dir is not None:
+        page = _static_dir / "remote.html"
+        if page.is_file():
+            return FileResponse(str(page), media_type="text/html")
+    return HTMLResponse(_TELECOMMANDE_ABSENTE, status_code=503)
+
 
 if _static_dir is not None:
     log.info("Front servi depuis %s", _static_dir)

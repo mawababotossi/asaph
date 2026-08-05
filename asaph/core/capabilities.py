@@ -37,6 +37,13 @@ SEPARATION_MODULES = ("torch", "demucs", "audio_separator", "librosa", "soundfil
 # indéfiniment : voir `asaph.core.engine`.
 ENGINE_CHILD_ENV = "ASAPH_ENGINE_CHILD"
 
+# Posé dans l'environnement dédié une fois `pip install` terminé avec succès.
+# Sans lui, la seule présence de `bin/python` — créée dès la première étape de
+# `engine.install()`, bien avant que les paquets ne soient téléchargés —
+# suffirait à faire croire le moteur prêt. Un import mettrait alors un job en
+# file qu'aucun ouvrier ne peut jamais traiter.
+ENGINE_READY_MARKER = ".ready"
+
 
 def _importable(module: str) -> bool:
     """Vrai si `module` peut être importé, sans l'importer.
@@ -67,8 +74,15 @@ def engine_dir(settings: Settings | None = None) -> Path:
     return settings.data_dir / "engine"
 
 
-def engine_python(settings: Settings | None = None) -> Path | None:
-    """Interpréteur de l'environnement dédié, s'il existe et est exécutable."""
+def _engine_venv_interpreter(settings: Settings | None = None) -> Path | None:
+    """Interpréteur de l'environnement dédié, s'il existe et est exécutable —
+    sans égard à l'avancement de l'installation des paquets.
+
+    Réservé à `engine.install()`, qui doit pouvoir constater que la commande
+    `python -m venv` a bien produit un interpréteur juste après l'avoir
+    lancée, avant même que `pip install` ne démarre. Tout autre appelant veut
+    `engine_python()`.
+    """
     root = engine_dir(settings)
     candidate = (
         root / "Scripts" / "python.exe"
@@ -76,6 +90,23 @@ def engine_python(settings: Settings | None = None) -> Path | None:
         else root / "bin" / "python"
     )
     return candidate if candidate.is_file() else None
+
+
+def engine_python(settings: Settings | None = None) -> Path | None:
+    """Interpréteur de l'environnement dédié, prêt à séparer.
+
+    Exige, en plus de l'interpréteur lui-même, que l'installation ait été
+    menée à son terme (voir `ENGINE_READY_MARKER`) : sa seule présence est
+    posée dès `python -m venv`, bien avant que les paquets ne soient
+    téléchargés.
+    """
+    settings = settings or get_settings()
+    candidate = _engine_venv_interpreter(settings)
+    if candidate is None:
+        return None
+    if not (engine_dir(settings) / ENGINE_READY_MARKER).is_file():
+        return None
+    return candidate
 
 
 def has_separation_engine(settings: Settings | None = None) -> bool:

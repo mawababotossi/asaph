@@ -33,6 +33,7 @@ def mock_stem_separator(monkeypatch):
         start_time: float | None = None,
         duration: float | None = None,
         on_progress: Callable[[float], None] | None = None,
+        should_stop: Callable[[], bool] | None = None,
     ) -> list[str]:
         """Fake stem separation qui crée des fichiers factices."""
         output_dir.mkdir(parents=True, exist_ok=True)

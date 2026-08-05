@@ -54,7 +54,10 @@ export const createWorshipSlice: StateCreator<RootStore, [], [], WorshipSlice> =
   loopMode: 'off',
   customLoopStart: null,
   customLoopEnd: null,
-  beatQuantize: false,
+  // Actif par défaut depuis le Lot 5 : une boucle recalée sur la mesure est ce
+  // qu'on attend d'une boucle musicale, et la grille rend le recalage fidèle.
+  // Sans grille, on retombe sur l'arrondi au battement, qui était déjà là.
+  beatQuantize: true,
 
   activePreset: null,
   _savedStemVolumes: {},
@@ -180,6 +183,10 @@ export const createWorshipSlice: StateCreator<RootStore, [], [], WorshipSlice> =
       state.audioEngine.setBpm(origBpm * clamped)
     }
     set({ tempoAdjustment: clamped })
+    // La grille suit par simple homothétie : à 110 %, ce qui était à 2 s dans
+    // le contenu s'entend à 1,82 s sur l'horloge du Transport, et c'est cette
+    // horloge que vise le saut armé.
+    state._rescaleBeatGrid(clamped)
   },
 
   resetTempo: () => {
@@ -190,6 +197,7 @@ export const createWorshipSlice: StateCreator<RootStore, [], [], WorshipSlice> =
       state.audioEngine.setBpm(origBpm)
     }
     set({ tempoAdjustment: 1.0 })
+    state._rescaleBeatGrid(1.0)
   },
 
   extendSection: async (sectionId, extraSeconds) => {

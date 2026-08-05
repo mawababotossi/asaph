@@ -10,12 +10,13 @@ séparation IA est simulée (voir conftest).
 
 from __future__ import annotations
 
-import time
 from pathlib import Path
 from typing import Callable
 
 import pytest
 from fastapi.testclient import TestClient
+
+from asaph.repositories.job_repo import MAX_ATTEMPTS
 
 from .conftest import requires_ffmpeg, requires_separation_engine
 
@@ -45,18 +46,22 @@ def _import_song(client: TestClient, audio_file: Path, title: str = "Chant de te
     return payload
 
 
-def _wait_for_job(client: TestClient, job_id: str, timeout: float = 90.0) -> dict:
-    """Attend la fin du job. Échoue avec le détail du job en cas de dépassement."""
-    deadline = time.monotonic() + timeout
-    job: dict = {}
-    while time.monotonic() < deadline:
-        response = client.get(f"/api/jobs/{job_id}")
-        assert response.status_code == 200, response.text
-        job = response.json()
-        if job["status"] in {"done", "error"}:
+def _traiter_le_job(
+    client: TestClient, separer: Callable[..., int], job_id: str
+) -> dict:
+    """Fait tourner l'ouvrier jusqu'à ce que le job aboutisse, et le retourne.
+
+    Plusieurs tours parce qu'un job qui échoue retourne en file : depuis le
+    Lot 6, une panne passagère donne droit à trois tentatives avant l'abandon.
+    Un test qui n'en ferait qu'une observerait un job « en attente » et
+    conclurait à tort qu'il ne s'est rien passé.
+    """
+    for _ in range(MAX_ATTEMPTS + 1):
+        separer(1)
+        job = client.get(f"/api/jobs/{job_id}").json()
+        if job["status"] in {"done", "error", "cancelled"}:
             return job
-        time.sleep(0.2)
-    pytest.fail(f"Le job n'a pas abouti en {timeout} s. Dernier état : {job}")
+    pytest.fail(f"Le job n'a pas abouti après {MAX_ATTEMPTS} tentatives : {job}")
 
 
 # ---------------------------------------------------------------------------
@@ -69,12 +74,19 @@ def test_import_analyse_lecture_suppression(
     audio_file: Path,
     asaph_home: Path,
     fake_separation: Callable[[], int],
+    separer: Callable[..., int],
 ) -> None:
     # -- 1. Import ----------------------------------------------------------
     imported = _import_song(client, audio_file, title="Amazing Grace")
     song_id = imported["song_id"]
 
-    job = _wait_for_job(client, imported["job_id"])
+    # L'import ne sépare plus rien lui-même : il empile. Le chant est en file,
+    # pas en cours — c'est ce découplage qui rend l'import survivable.
+    en_file = client.get("/api/jobs").json()
+    assert [j["id"] for j in en_file] == [imported["job_id"]]
+    assert en_file[0]["status"] == "queued"
+
+    job = _traiter_le_job(client, separer, imported["job_id"])
     assert job["status"] == "done", f"séparation en échec : {job.get('error')}"
     assert job["progress"] == pytest.approx(1.0)
     assert fake_separation() == 1, "la séparation a été lancée plus d'une fois"
@@ -95,24 +107,37 @@ def test_import_analyse_lecture_suppression(
     assert song["key"], "la tonalité devrait être détectée"
     assert song["bpm"] is not None
     assert len(song["sections"]) >= 1, "au moins une section devrait être détectée"
+    # La grille rythmique est posée à l'import, dans la fenêtre où l'original
+    # est encore sur le disque. Sur cinq secondes de bruit rose elle n'a aucun
+    # sens musical — ce qui compte ici, c'est qu'elle existe et soit cohérente.
+    grille = song["beatgrid"]
+    assert grille is not None, "la grille rythmique devrait être détectée à l'import"
+    assert grille["source"] == "auto"
+    assert grille["time_signature"] in (3, 4)
+    assert set(grille["downbeats"]) <= set(grille["beats"])
 
     # -- 3. Les fichiers sont bien sur le disque ----------------------------
     song_dir = asaph_home / "stems" / song_id
     assert song_dir.is_dir()
     for stem in EXPECTED_STEMS:
-        assert (song_dir / f"{stem}.wav").exists(), f"{stem}.wav manquant"
+        # L'import laisse l'Opus et la forme d'onde, rien d'autre : ce sont les
+        # deux seuls fichiers dont la lecture a besoin.
+        assert (song_dir / f"{stem}.opus").exists(), f"{stem}.opus manquant"
+        assert (song_dir / f"{stem}_peaks_800.json").exists(), f"peaks de {stem} manquants"
+        assert not (song_dir / f"{stem}.wav").exists(), f"{stem}.wav aurait dû être purgé"
     # L'original est supprimé après analyse (~130 Mo économisés par chant).
     assert not (song_dir / "original.wav").exists()
 
-    # -- 4. Les stems sont servis, transcodés à la volée --------------------
+    # -- 4. Les stems sont servis dans les deux codecs ----------------------
     for stem in sorted(EXPECTED_STEMS):
-        response = client.get(f"/api/songs/{song_id}/stems/{stem}.ogg")
-        assert response.status_code == 200, f"{stem}.ogg : {response.text}"
-        assert response.headers["content-type"] == "audio/ogg"
-        assert len(response.content) > 1000, f"{stem}.ogg est vide"
-        assert (song_dir / f"{stem}.ogg").exists(), "le OGG devrait être caché sur disque"
+        for codec in ("opus", "ogg"):
+            response = client.get(f"/api/songs/{song_id}/stems/{stem}.{codec}")
+            assert response.status_code == 200, f"{stem}.{codec} : {response.text}"
+            assert response.headers["content-type"] == "audio/ogg"
+            assert len(response.content) > 500, f"{stem}.{codec} est vide"
+            assert (song_dir / f"{stem}.{codec}").exists(), "l'encodage devrait être caché sur disque"
 
-    # -- 5. Les peaks de forme d'onde --------------------------------------
+    # -- 5. Les peaks de forme d'onde, y compris sans WAV -------------------
     peaks = client.get(f"/api/songs/{song_id}/stems/drums.json?samples=200")
     assert peaks.status_code == 200
     values = peaks.json()
@@ -154,10 +179,13 @@ def test_import_refuse_une_extension_non_audio(client: TestClient, tmp_path: Pat
 
 
 def test_un_stem_inexistant_renvoie_404(
-    client: TestClient, audio_file: Path, fake_separation: Callable[[], int]
+    client: TestClient,
+    audio_file: Path,
+    fake_separation: Callable[[], int],
+    separer: Callable[..., int],
 ) -> None:
     imported = _import_song(client, audio_file)
-    _wait_for_job(client, imported["job_id"])
+    _traiter_le_job(client, separer, imported["job_id"])
 
     response = client.get(f"/api/songs/{imported['song_id']}/stems/trompette.ogg")
 
@@ -165,7 +193,10 @@ def test_un_stem_inexistant_renvoie_404(
 
 
 def test_un_echec_de_separation_marque_le_chant_en_erreur(
-    client: TestClient, audio_file: Path, monkeypatch: pytest.MonkeyPatch
+    client: TestClient,
+    audio_file: Path,
+    separer: Callable[..., int],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Le pire scénario du samedi soir : la séparation plante en cours de route."""
     from asaph import stem_separator
@@ -176,9 +207,12 @@ def test_un_echec_de_separation_marque_le_chant_en_erreur(
     monkeypatch.setattr(stem_separator, "separate", _explode)
 
     imported = _import_song(client, audio_file)
-    job = _wait_for_job(client, imported["job_id"])
+    job = _traiter_le_job(client, separer, imported["job_id"])
 
     assert job["status"] == "error"
+    # Trois tentatives avant l'abandon : une panne passagère ne doit pas coûter
+    # l'import, une panne franche ne doit pas boucler indéfiniment.
+    assert job["attempts"] == MAX_ATTEMPTS
 
     song = client.get(f"/api/songs/{imported['song_id']}").json()
     assert song["status"] == "error"
@@ -190,13 +224,149 @@ def test_un_echec_de_separation_marque_le_chant_en_erreur(
 def test_deux_imports_successifs_coexistent(
     client: TestClient,
     audio_file: Path,
+    autre_audio_file: Path,
     fake_separation: Callable[[], int],
+    separer: Callable[..., int],
 ) -> None:
     first = _import_song(client, audio_file, title="Premier")
-    _wait_for_job(client, first["job_id"])
-    second = _import_song(client, audio_file, title="Second")
-    _wait_for_job(client, second["job_id"])
+    _traiter_le_job(client, separer, first["job_id"])
+    second = _import_song(client, autre_audio_file, title="Second")
+    _traiter_le_job(client, separer, second["job_id"])
 
     titles = {song["title"] for song in client.get("/api/songs").json()}
     assert titles == {"Premier", "Second"}
     assert fake_separation() == 2
+
+
+# ---------------------------------------------------------------------------
+# La file d'attente
+# ---------------------------------------------------------------------------
+
+
+def test_reimporter_le_meme_fichier_ne_separe_pas_deux_fois(
+    client: TestClient,
+    audio_file: Path,
+    fake_separation: Callable[[], int],
+    separer: Callable[..., int],
+) -> None:
+    """Huit minutes de GPU sont un prix trop élevé pour un double-clic."""
+    premier = _import_song(client, audio_file, title="Grand Dieu")
+    _traiter_le_job(client, separer, premier["job_id"])
+
+    with audio_file.open("rb") as handle:
+        response = client.post(
+            "/api/songs/import",
+            files={"file": (audio_file.name, handle, "audio/wav")},
+            data={"title": "Grand Dieu (encore)"},
+        )
+
+    corps = response.json()
+    assert corps["duplicate"] is True
+    assert corps["song_id"] == premier["song_id"]
+    assert corps["job_id"] is None
+    assert corps["title"] == "Grand Dieu", "le chant déjà là doit être nommé"
+
+    # Ni second chant, ni second job, ni seconde séparation.
+    assert len(client.get("/api/songs").json()) == 1
+    assert client.get("/api/jobs").json() == []
+    assert fake_separation() == 1
+
+
+def test_cinq_imports_sont_traites_l_un_apres_l_autre(
+    client: TestClient,
+    fichiers_audio: Callable[[int], list[Path]],
+    fake_separation: Callable[[], int],
+    separer: Callable[..., int],
+) -> None:
+    """La file sérialise : cinq imports d'un coup ne lancent pas cinq modèles."""
+    fichiers = fichiers_audio(5)
+    jobs = [_import_song(client, f, title=f"Chant {i}") for i, f in enumerate(fichiers)]
+
+    file = client.get("/api/jobs").json()
+    assert len(file) == 5
+    # L'ordre de service est celui de l'arrivée : c'est ce qui rend la position
+    # affichée dans la file crédible.
+    assert [j["id"] for j in file] == [j["job_id"] for j in jobs]
+    assert all(j["status"] == "queued" for j in file)
+
+    separer(5)
+
+    assert client.get("/api/jobs").json() == [], "la file devrait être vide"
+    assert fake_separation() == 5
+    titres = {s["title"] for s in client.get("/api/songs").json()}
+    assert titres == {f"Chant {i}" for i in range(5)}
+
+
+def test_annuler_un_import_en_attente_le_retire_de_la_file(
+    client: TestClient,
+    audio_file: Path,
+    autre_audio_file: Path,
+    fake_separation: Callable[[], int],
+    separer: Callable[..., int],
+    asaph_home: Path,
+) -> None:
+    garde = _import_song(client, audio_file, title="À garder")
+    annule = _import_song(client, autre_audio_file, title="À annuler")
+
+    reponse = client.delete(f"/api/jobs/{annule['job_id']}")
+    assert reponse.status_code == 200
+    assert reponse.json() == {"cancelled": True, "was": "queued"}
+
+    # Le chant à moitié créé disparaît avec son job : un import annulé ne
+    # laisse rien derrière lui, pas même une ligne « en cours d'import ».
+    assert [j["id"] for j in client.get("/api/jobs").json()] == [garde["job_id"]]
+    assert client.get(f"/api/songs/{annule['song_id']}").status_code == 404
+    assert list((asaph_home / "incoming").glob("*")) == [
+        asaph_home / "incoming" / f"{garde['song_id']}.wav"
+    ]
+
+    separer(1)
+    assert fake_separation() == 1, "seul le chant conservé a été séparé"
+
+
+def test_un_import_interrompu_est_repris_au_demarrage(
+    client: TestClient,
+    audio_file: Path,
+    fake_separation: Callable[[], int],
+    separer: Callable[..., int],
+) -> None:
+    """Le scénario du samedi soir : la machine s'éteint pendant la séparation.
+
+    On le reproduit en marquant le job « en cours » avec un battement de cœur
+    vieux de deux minutes — exactement ce que laisse derrière lui un serveur
+    tué net.
+    """
+    import asyncio
+    from datetime import datetime, timedelta, timezone
+
+    from asaph.db.connection import get_db
+    from asaph.repositories.job_repo import JobRepository
+
+    imported = _import_song(client, audio_file, title="Interrompu")
+    vieux = (datetime.now(timezone.utc) - timedelta(minutes=2)).isoformat()
+
+    async def _simuler_une_mort_brutale() -> None:
+        async with get_db() as db:
+            await db.execute(
+                "UPDATE jobs SET status = 'processing', heartbeat_at = ?, attempts = 1"
+                " WHERE id = ?",
+                (vieux, imported["job_id"]),
+            )
+            await db.commit()
+
+    asyncio.run(_simuler_une_mort_brutale())
+
+    # La reprise est ce que fait le serveur à son démarrage, et l'ouvrier à
+    # chaque tour à vide.
+    async def _reprendre() -> tuple[list[str], list[str]]:
+        async with get_db() as db:
+            return await JobRepository(db).recover_stale()
+
+    repris, abandonnes = asyncio.run(_reprendre())
+    assert repris == [imported["job_id"]]
+    assert abandonnes == []
+
+    job = _traiter_le_job(client, separer, imported["job_id"])
+    assert job["status"] == "done"
+    assert job["attempts"] == 2, "la reprise compte comme une seconde tentative"
+    assert client.get(f"/api/songs/{imported['song_id']}").json()["status"] == "ready"

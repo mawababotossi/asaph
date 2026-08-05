@@ -12,6 +12,8 @@ type DragState = {
 
 const PALETTE = ['#319795', '#6B46C1', '#DD6B20', '#E53E3E', '#3182CE', '#059669']
 
+const FOCUS_RING = "focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d946ef]"
+
 function colorFor(section: SongSection): string {
   if (section.color) return section.color
   const charCode = (section.label.charCodeAt(section.label.length - 1) || 0)
@@ -152,7 +154,15 @@ export function SectionTimeline() {
           return (
             <div
               key={s.id}
-              className={`absolute top-0 bottom-0 rounded-sm flex items-center cursor-grab transition-shadow ${
+              role="button"
+              tabIndex={0}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault()
+                  queueSection(s.id)
+                }
+              }}
+              className={`absolute top-0 bottom-0 rounded-sm flex items-center cursor-grab transition-shadow ${FOCUS_RING} focus-visible:ring-inset ${
                 isQueued ? 'ring-1 ring-emerald-400/50 z-20' : isSelected ? 'ring-1 ring-white/40 z-20' : isActive ? 'ring-1 ring-white/20 z-10' : 'z-0'
               }`}
               style={{
@@ -218,7 +228,7 @@ export function SectionTimeline() {
           onClick={(e) => e.stopPropagation()}
         >
           <button
-            className="w-full text-left px-3 py-1.5 text-white/80 hover:bg-white/5"
+            className={`w-full text-left px-3 py-1.5 text-white/80 hover:bg-white/5 ${FOCUS_RING} focus-visible:ring-inset`}
             onClick={() => {
               const s = sections.find(s => s.id === ctxMenu.sectionId)
               if (!s) return
@@ -230,7 +240,7 @@ export function SectionTimeline() {
             Renommer
           </button>
           <button
-            className="w-full text-left px-3 py-1.5 text-white/80 hover:bg-white/5"
+            className={`w-full text-left px-3 py-1.5 text-white/80 hover:bg-white/5 ${FOCUS_RING} focus-visible:ring-inset`}
             onClick={() => {
               const s = sections.find(s => s.id === ctxMenu.sectionId)
               if (!s) return
@@ -243,7 +253,7 @@ export function SectionTimeline() {
           </button>
           <div className="border-t border-white/5 my-1" />
           <button
-            className="w-full text-left px-3 py-1.5 text-red-400 hover:bg-red-500/10"
+            className={`w-full text-left px-3 py-1.5 text-red-400 hover:bg-red-500/10 ${FOCUS_RING} focus-visible:ring-inset`}
             onClick={() => {
               deleteSection(ctxMenu.sectionId)
               setCtxMenu(null)
