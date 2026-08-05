@@ -71,6 +71,18 @@ class TranscodeError(ProcessingError):
     """Erreur lors du transcodage audio."""
 
 
+class SeparationCancelled(AsaphError):
+    """La séparation a été interrompue à la demande.
+
+    N'hérite pas de `ProcessingError` : rien n'a échoué. Un job annulé ne doit
+    ni compter comme une erreur, ni être repris, ni s'afficher en rouge — c'est
+    une décision de l'utilisateur, pas un incident.
+    """
+
+    def __init__(self, detail: str = "Séparation annulée") -> None:
+        super().__init__(detail)
+
+
 # --- Composant absent ---------------------------------------------------------
 
 class UnavailableError(AsaphError):

@@ -16,6 +16,14 @@ from ..config import get_settings
 
 log = logging.getLogger(__name__)
 
+#: Attente maximale sur un verrou d'écriture, en millisecondes.
+#:
+#: Les transactions d'Asaph écrivent quelques lignes et se referment ; cinq
+#: secondes sont un ordre de grandeur au-dessus du pire cas réaliste. C'est
+#: assez pour absorber toute contention normale entre le serveur et l'ouvrier,
+#: et assez court pour qu'un vrai blocage se voie au lieu de figer l'interface.
+BUSY_TIMEOUT_MS = 5000
+
 
 @asynccontextmanager
 async def get_db() -> AsyncIterator[aiosqlite.Connection]:
@@ -31,6 +39,11 @@ async def get_db() -> AsyncIterator[aiosqlite.Connection]:
     db.row_factory = aiosqlite.Row
     await db.execute("PRAGMA journal_mode=WAL")
     await db.execute("PRAGMA foreign_keys=ON")
+    # Depuis le Lot 6, deux processus écrivent : le serveur empile les jobs,
+    # l'ouvrier les dépile. Sans délai d'attente, la seconde écriture concurrente
+    # échoue immédiatement sur « database is locked » au lieu de patienter le
+    # temps — quelques millisecondes — que le verrou se libère.
+    await db.execute(f"PRAGMA busy_timeout={BUSY_TIMEOUT_MS}")
     try:
         yield db
     finally:
