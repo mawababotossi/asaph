@@ -13,8 +13,8 @@ from fastapi.responses import FileResponse
 from ..config import get_settings
 from ..core.errors import StemNotFoundError, TranscodeError
 from ..db.connection import db_dependency
-from ..services.peaks import extract_peaks
-from ..services.transcode import ensure_ogg
+from ..services.peaks import DEFAULT_PEAKS_SAMPLES, extract_peaks
+from ..services.transcode import ensure_encoded, stem_source
 
 log = logging.getLogger(__name__)
 
@@ -40,24 +40,36 @@ async def get_stem_wav(song_id: str, stem_name: str):
     )
 
 
-@router.get("/{stem_name}.ogg")
-async def get_stem_ogg(song_id: str, stem_name: str):
-    """Sert un stem en OGG Vorbis, transcodé à la volée puis caché sur disque."""
+async def _serve_encoded(song_id: str, stem_name: str, codec: str) -> FileResponse:
     settings = get_settings()
     song_dir = settings.stems_dir / song_id
 
     loop = asyncio.get_event_loop()
-    ogg_path = await loop.run_in_executor(None, ensure_ogg, song_dir, stem_name)
+    path = await loop.run_in_executor(None, ensure_encoded, song_dir, stem_name, codec)
 
     return FileResponse(
-        ogg_path,
+        path,
+        # Les deux codecs voyagent dans un conteneur Ogg : c'est bien le même
+        # type MIME, seul le codec interne change.
         media_type="audio/ogg",
         headers=_STEM_CACHE_HEADERS,
     )
 
 
+@router.get("/{stem_name}.opus")
+async def get_stem_opus(song_id: str, stem_name: str):
+    """Sert un stem en Opus — format par défaut, deux fois plus léger que le Vorbis."""
+    return await _serve_encoded(song_id, stem_name, "opus")
+
+
+@router.get("/{stem_name}.ogg")
+async def get_stem_ogg(song_id: str, stem_name: str):
+    """Sert un stem en OGG Vorbis. Demandé par les navigateurs sans Opus (Safari < 17)."""
+    return await _serve_encoded(song_id, stem_name, "ogg")
+
+
 @router.get("/{stem_name}.json")
-async def get_stem_peaks(song_id: str, stem_name: str, samples: int = 800):
+async def get_stem_peaks(song_id: str, stem_name: str, samples: int = DEFAULT_PEAKS_SAMPLES):
     """Retourne les peaks fractionnels de la forme d'onde, et les met en cache."""
     settings = get_settings()
     song_dir = settings.stems_dir / song_id
@@ -70,12 +82,15 @@ async def get_stem_peaks(song_id: str, stem_name: str, samples: int = 800):
             headers=_STEM_CACHE_HEADERS,
         )
 
-    wav_path = song_dir / f"{stem_name}.wav"
-    if not wav_path.exists():
+    # N'importe quelle source fait l'affaire : `extract_peaks` passe par ffmpeg,
+    # qui décode aussi bien l'Opus que le WAV. C'est ce qui permet de purger les
+    # WAV sans perdre la forme d'onde.
+    source = stem_source(song_dir, stem_name)
+    if source is None:
         raise StemNotFoundError(song_id, stem_name)
 
     loop = asyncio.get_event_loop()
-    peaks = await loop.run_in_executor(None, extract_peaks, wav_path, samples)
+    peaks = await loop.run_in_executor(None, extract_peaks, source, samples)
 
     with open(peaks_file, "w") as f:
         json.dump(peaks, f)

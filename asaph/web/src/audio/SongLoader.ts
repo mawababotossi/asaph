@@ -10,13 +10,51 @@
 
 import * as Tone from 'tone'
 
+import type { OpfsCache } from './OpfsCache'
 import type { SongAssets } from './types'
 
-/** Format servi par le backend. Le Lot 4 y ajoutera `.opus`. */
-export const STEM_EXTENSION = 'ogg'
+/** Les deux formats que le backend sait produire, par ordre de préférence. */
+export type StemCodec = 'opus' | 'ogg'
+
+/**
+ * Codec réclamé au backend, décidé une fois pour la durée de la session.
+ *
+ * Opus pèse environ la moitié du Vorbis à qualité perçue égale : c'est lui
+ * qu'on demande partout où il est lisible. Le Vorbis reste le repli des
+ * navigateurs sans Opus en conteneur Ogg — Safari avant la version 17.
+ *
+ * La sonde passe par `canPlayType` d'un `<audio>` et non par `decodeAudioData`,
+ * seul chemin réellement emprunté par Tone : le second n'a pas de test de
+ * capacité synchrone, il faudrait lui soumettre un échantillon réel. Les deux
+ * décodeurs sont le même code dans tous les moteurs actuels, et se tromper ne
+ * coûte qu'un repli sur le Vorbis, jamais un silence.
+ */
+let codecNegocie: StemCodec | null = null
+
+export function preferredCodec(): StemCodec {
+  if (codecNegocie) return codecNegocie
+  codecNegocie = lireSupportOpus() ? 'opus' : 'ogg'
+  return codecNegocie
+}
+
+function lireSupportOpus(): boolean {
+  if (typeof document === 'undefined') return false
+  try {
+    const sonde = document.createElement('audio')
+    // `''` signifie « non », `maybe` et `probably` signifient « oui ».
+    return sonde.canPlayType?.('audio/ogg; codecs=opus') !== ''
+  } catch {
+    return false
+  }
+}
+
+/** Réinitialise la négociation. Pour les tests seuls. */
+export function resetCodecNegocie(): void {
+  codecNegocie = null
+}
 
 export function stemUrl(songId: string, stem: string): string {
-  return `/api/songs/${songId}/stems/${stem}.${STEM_EXTENSION}`
+  return `/api/songs/${songId}/stems/${stem}.${preferredCodec()}`
 }
 
 export class LoadAbortedError extends Error {
@@ -29,7 +67,18 @@ export class LoadAbortedError extends Error {
 export interface LoadStemsOptions {
   signal?: AbortSignal
   onProgress?: (ratio: number) => void
+  /**
+   * Cache disque des stems.
+   *
+   * Absent — ou indisponible — le chargement est exactement celui d'avant le
+   * Lot 4 : la liste d'URLs part à `Tone.Players`, qui va les chercher. Le
+   * cache n'est jamais un passage obligé.
+   */
+  cache?: OpfsCache
 }
+
+/** Part de la progression consacrée au téléchargement, le reste au décodage. */
+const PART_TELECHARGEMENT = 0.7
 
 /**
  * Charge les stems d'un chant et rend le conteneur prêt à être câblé.
@@ -42,7 +91,139 @@ export interface LoadStemsOptions {
  */
 export function loadStems(
   assets: SongAssets,
-  { signal, onProgress }: LoadStemsOptions = {},
+  options: LoadStemsOptions = {},
+): Promise<Tone.Players> {
+  return loadStemSubset(assets.id, assets.stems, options)
+}
+
+/**
+ * Charge une partie seulement des stems d'un chant, dans son propre conteneur.
+ *
+ * Un conteneur par vague, plutôt qu'un conteneur unique qu'on remplirait au
+ * fur et à mesure : `Tone.Players` porte l'asynchronisme au niveau du
+ * conteneur, pas du stem, et `dispose()` sur le conteneur est le seul chemin
+ * qui libère **déterministement** les buffers décodés. Deux conteneurs, c'est
+ * deux `dispose()` — ce que `StemGraph` centralise ; un conteneur mutable,
+ * c'était une seconde notion de « chargé » à tenir à jour à la main.
+ */
+export async function loadStemSubset(
+  songId: string,
+  stems: readonly string[],
+  options: LoadStemsOptions = {},
+): Promise<Tone.Players> {
+  const { signal, onProgress, cache } = options
+
+  if (signal?.aborted) throw new LoadAbortedError()
+  if (stems.length === 0) throw new Error('loadStemSubset : aucun stem à charger')
+
+  onProgress?.(0)
+
+  if (!cache || !(await cache.available())) {
+    return creerPlayers(
+      Object.fromEntries(stems.map((stem) => [stem, stemUrl(songId, stem)])),
+      options,
+    )
+  }
+
+  if (signal?.aborted) throw new LoadAbortedError()
+
+  const { urls, liberer } = await resoudreDepuisCache(songId, stems, options)
+  try {
+    return await creerPlayers(urls, options, PART_TELECHARGEMENT)
+  } finally {
+    // Les buffers sont décodés — ou le chargement a échoué. Dans les deux cas
+    // les Blob n'ont plus de lecteur, et un objet URL non révoqué retient son
+    // Blob en mémoire jusqu'à la fermeture de l'onglet.
+    liberer()
+  }
+}
+
+/**
+ * Résout chaque stem en une URL locale, en passant par le cache.
+ *
+ * Un défaut de cache déclenche un téléchargement dont le résultat est écrit
+ * pour la prochaine fois — écriture volontairement non attendue : elle peut
+ * durer, et le chant, lui, est déjà téléchargé.
+ *
+ * Un échec réseau sur un stem n'interrompt rien : on retombe sur son URL
+ * distante et c'est `Tone.Players` qui réessaiera, avec son propre traitement
+ * d'erreur. Le cache ne doit jamais être le maillon qui casse la lecture.
+ */
+async function resoudreDepuisCache(
+  songId: string,
+  stems: readonly string[],
+  { signal, onProgress, cache }: LoadStemsOptions,
+): Promise<{ urls: Record<string, string>; liberer: () => void }> {
+  const codec = preferredCodec()
+  const objets: string[] = []
+  const liberer = () => {
+    objets.forEach((url) => URL.revokeObjectURL(url))
+    objets.length = 0
+  }
+
+  let faits = 0
+  const avancer = () => {
+    faits += 1
+    onProgress?.((faits / stems.length) * PART_TELECHARGEMENT)
+  }
+
+  try {
+    const paires = await Promise.all(
+      stems.map(async (stem) => {
+        const distante = stemUrl(songId, stem)
+        const octets = await lireOuTelecharger(songId, stem, codec, distante, {
+          signal,
+          cache,
+        })
+        avancer()
+        if (!octets) return [stem, distante] as const
+
+        const url = URL.createObjectURL(new Blob([octets]))
+        objets.push(url)
+        return [stem, url] as const
+      }),
+    )
+
+    if (signal?.aborted) {
+      liberer()
+      throw new LoadAbortedError()
+    }
+
+    return { urls: Object.fromEntries(paires), liberer }
+  } catch (erreur) {
+    liberer()
+    throw erreur
+  }
+}
+
+async function lireOuTelecharger(
+  songId: string,
+  stem: string,
+  codec: string,
+  url: string,
+  { signal, cache }: Pick<LoadStemsOptions, 'signal' | 'cache'>,
+): Promise<ArrayBuffer | null> {
+  const enCache = await cache!.get(songId, stem, codec)
+  if (enCache) return enCache
+
+  try {
+    const reponse = await fetch(url, { signal })
+    if (!reponse.ok) return null
+    const octets = await reponse.arrayBuffer()
+    void cache!.put(songId, stem, codec, octets)
+    return octets
+  } catch (erreur) {
+    if (signal?.aborted) throw new LoadAbortedError()
+    console.warn('Stem non téléchargé, repli sur le réseau direct', stem, erreur)
+    return null
+  }
+}
+
+/** Le chargement Tone proprement dit : décodage des buffers dans un conteneur. */
+function creerPlayers(
+  urls: Record<string, string>,
+  { signal, onProgress }: LoadStemsOptions,
+  depuis = 0,
 ): Promise<Tone.Players> {
   return new Promise<Tone.Players>((resolve, reject) => {
     if (signal?.aborted) {
@@ -51,9 +232,9 @@ export function loadStems(
     }
 
     let settled = false
-    const urls = Object.fromEntries(assets.stems.map((stem) => [stem, stemUrl(assets.id, stem)]))
-
-    onProgress?.(0)
+    // Le décodage ne rend pas la main avant d'avoir fini : la barre reste sur
+    // la part déjà acquise plutôt que de retomber à zéro.
+    if (depuis > 0) onProgress?.(depuis)
 
     const players: Tone.Players = new Tone.Players({
       urls,

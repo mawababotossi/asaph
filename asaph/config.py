@@ -53,6 +53,21 @@ class Settings(BaseSettings):
         return self.data_dir / "previews"
 
     @property
+    def incoming_dir(self) -> Path:
+        """Fichiers reçus en attente de séparation.
+
+        Ils vivaient dans `/tmp` : suffisant tant que le traitement suivait
+        l'upload dans la même tâche, intenable dès lors qu'un job doit pouvoir
+        être repris après un arrêt du serveur. Reprendre suppose que la source
+        soit encore là — et `/tmp` est effacé au redémarrage de la machine,
+        c'est-à-dire précisément quand la reprise a lieu.
+
+        Le worker efface chaque fichier dès que son job est terminé ; ce
+        répertoire est donc normalement vide.
+        """
+        return self.data_dir / "incoming"
+
+    @property
     def pad_files_dir(self) -> Path:
         return self.data_dir / "pad_files"
 
@@ -100,6 +115,9 @@ class Settings(BaseSettings):
     stem_names: list[str] = ["vocals", "drums", "bass", "guitar", "piano", "other"]
     stem_sample_rate: int = 44100
     stem_format: str = "wav"
+    # Codec de diffusion produit à l'import. Le navigateur choisit ce qu'il
+    # réclame ; celui-ci est simplement celui qu'on prépare d'avance.
+    stem_codec: str = "opus"
 
     # -- Serveur ---------------------------------------------------------------
     host: str = "0.0.0.0"
@@ -110,6 +128,13 @@ class Settings(BaseSettings):
     # BROWSER=0) pour un serveur lancé à distance ou en conteneur.
     open_browser: bool = True
 
+    # Démarrage de l'ouvrier de séparation par le serveur. Vrai par défaut :
+    # sans lui, un import resterait en file indéfiniment. À mettre à faux
+    # (ASAPH_WORKER_AUTOSTART=0) pour piloter la file soi-même — les tests de
+    # bout en bout le font, afin d'exécuter l'ouvrier dans leur propre
+    # processus et de garder la main sur la séparation simulée.
+    worker_autostart: bool = True
+
     def ensure_dirs(self) -> None:
         """Crée les répertoires de données si nécessaire.
 
@@ -118,6 +143,7 @@ class Settings(BaseSettings):
         self.data_dir.mkdir(parents=True, exist_ok=True)
         self.stems_dir.mkdir(parents=True, exist_ok=True)
         self.previews_dir.mkdir(parents=True, exist_ok=True)
+        self.incoming_dir.mkdir(parents=True, exist_ok=True)
         self.pad_files_dir.mkdir(parents=True, exist_ok=True)
         self.backups_dir.mkdir(parents=True, exist_ok=True)
 
