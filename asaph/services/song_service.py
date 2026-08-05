@@ -13,13 +13,23 @@ import shutil
 import tempfile
 from pathlib import Path
 
+from collections.abc import Callable
+
 from ..config import get_settings
-from ..core.errors import SeparationError
+from ..core.errors import SeparationCancelled, SeparationError
 from ..db.connection import get_db
-from ..models import JobStatus, SongSection, SongStatus
+from ..models import BeatGrid, SongSection, SongStatus
 from ..repositories.job_repo import JobRepository
+from ..repositories.settings_repo import SettingsRepository
 from ..repositories.song_repo import SongRepository
-from .transcode import ORIGINAL_WAV, original_audio
+from .peaks import DEFAULT_PEAKS_SAMPLES, extract_peaks
+from .transcode import (
+    ORIGINAL_WAV,
+    encode_stems,
+    original_audio,
+    purge_wavs,
+    stem_source,
+)
 
 log = logging.getLogger(__name__)
 
@@ -31,43 +41,62 @@ log = logging.getLogger(__name__)
 
 
 async def process_song(
-    song_id: str, job_id: str, tmp_file: Path, model: str
+    song_id: str,
+    job_id: str,
+    tmp_file: Path,
+    model: str,
+    *,
+    should_stop: Callable[[], bool] | None = None,
 ) -> None:
-    """Tâche de fond : séparation des stems + analyse audio.
+    """Sépare et analyse un chant. Gère son propre cycle de vie DB.
 
-    Gère son propre cycle de vie DB (ouvre/ferme la connexion).
+    Depuis le Lot 6, cette fonction ne décide plus du sort du job : elle
+    **lève** en cas d'échec et laisse l'ouvrier conclure. La raison est la
+    reprise — c'est l'ouvrier qui sait s'il s'agit d'une première tentative ou
+    de la troisième, et donc s'il faut remettre en file ou abandonner. Le
+    chant, lui, reste marqué ici : c'est une donnée du domaine, pas de la file.
+
+    `should_stop` permet d'interrompre une séparation en cours ; il n'a d'effet
+    que sur le chemin délégué (sous-processus), le seul qu'on puisse arrêter.
     """
     settings = get_settings()
     try:
         # Import ici et pas au niveau du module : voir la note en tête de
         # fichier. Il est dans le `try` pour qu'un moteur absent marque le
         # chant en erreur au lieu de faire mourir la tâche de fond en silence.
-        from ..audio_analyzer import analyze, detect_sections
+        from ..audio_analyzer import analyze, detect_beatgrid, detect_sections
         from ..stem_separator import separate
 
         output_dir = settings.stems_dir / song_id
 
         async with get_db() as db:
             song_repo = SongRepository(db)
-            job_repo = JobRepository(db)
 
             # -- Séparation --
+            # Le statut du job n'est plus écrit ici : l'ouvrier l'a déjà passé
+            # en « processing » en le prenant, et deux écrivains pour un même
+            # champ finissent toujours par se contredire. Seule la progression
+            # reste de notre ressort — c'est le travail qui la produit.
             await song_repo.update_status(song_id, SongStatus.separating)
-            await job_repo.update_status(job_id, JobStatus.processing)
 
             loop = asyncio.get_event_loop()
 
             def _on_progress(p: float) -> None:
                 asyncio.run_coroutine_threadsafe(
-                    _update_job_progress(job_id, p), loop
+                    update_job_progress(job_id, p), loop
                 )
 
             stems = await loop.run_in_executor(
                 None,
                 lambda: separate(
-                    tmp_file, output_dir, model_name=model, on_progress=_on_progress
+                    tmp_file,
+                    output_dir,
+                    model_name=model,
+                    on_progress=_on_progress,
+                    should_stop=should_stop,
                 ),
             )
+            _verifier_poursuite(should_stop)
 
             # -- Analyse --
             await song_repo.update_status(song_id, SongStatus.analyzing)
@@ -79,10 +108,26 @@ async def process_song(
                 None, lambda: detect_sections(original_wav)
             )
             sections = [SongSection(**s) for s in sections_raw]
+            _verifier_poursuite(should_stop)
+
+            # -- Grille rythmique --
+            # Ici et pas plus tard : c'est la seule fenêtre où l'original est
+            # encore sur le disque. Après, il faudrait le reconstruire par
+            # somme des stems pour lire la même chose.
+            grid_raw = await loop.run_in_executor(
+                None, lambda: detect_beatgrid(original_wav)
+            )
+            beatgrid = BeatGrid(**grid_raw)
 
             # L'original a servi à l'analyse ; on ne le garde pas (~130 Mo par
             # chant). Il se reconstruit par somme des stems quand on en a besoin.
             original_wav.unlink(missing_ok=True)
+
+            # -- Compression et allègement --
+            keep_wav = await read_flag(db, "keep_source_wav", default=False)
+            await loop.run_in_executor(
+                None, lambda: compact_stems(output_dir, stems, keep_wav=keep_wav)
+            )
 
             # -- Finalisation --
             await song_repo.update_status(song_id, SongStatus.ready)
@@ -94,28 +139,39 @@ async def process_song(
                 key=metadata["key"],
                 duration=metadata["duration"],
             )
-            await job_repo.update_status(job_id, JobStatus.done, progress=1.0)
+            await song_repo.update_beatgrid(song_id, beatgrid)
             log.info("Chant %s prêt (%d stems)", song_id, len(stems))
 
-    except Exception as exc:
+    except SeparationCancelled:
+        # Rien n'a échoué : quelqu'un a changé d'avis. Le chant reste en
+        # « importing » et l'ouvrier décidera de son sort ; la remontée doit
+        # être distincte d'une erreur, sans quoi la reprise s'en emparerait.
+        log.info("Chant %s : séparation annulée", song_id)
+        raise
+
+    except Exception:
         log.exception("Erreur traitement chant %s", song_id)
         try:
             async with get_db() as db:
-                song_repo = SongRepository(db)
-                job_repo = JobRepository(db)
-                await song_repo.update_status(song_id, SongStatus.error)
-                await job_repo.update_status(
-                    job_id, JobStatus.error, progress=0.0
-                )
+                await SongRepository(db).update_status(song_id, SongStatus.error)
         except Exception:
             log.exception(
                 "Impossible de mettre à jour le statut d'erreur pour %s", song_id
             )
-        log.info("Chant %s marqué en erreur", song_id)
+        # L'échec remonte : c'est l'ouvrier qui sait s'il faut réessayer.
+        raise
 
-    finally:
-        if tmp_file.exists():
-            tmp_file.unlink()
+
+def _verifier_poursuite(should_stop: Callable[[], bool] | None) -> None:
+    """Interrompt entre deux étapes si l'annulation est arrivée entre-temps.
+
+    La séparation occupe l'essentiel du temps, mais l'analyse et l'encodage
+    pèsent encore une poignée de secondes chacun. Poser la question entre les
+    étapes coûte trois lignes et évite de faire tourner un ffmpeg pour un chant
+    dont personne ne veut plus.
+    """
+    if should_stop is not None and should_stop():
+        raise SeparationCancelled()
 
 
 async def process_preview(
@@ -170,7 +226,46 @@ async def process_preview(
             tmp_file.unlink()
 
 
-async def _update_job_progress(job_id: str, progress: float) -> None:
+async def read_flag(db, key: str, *, default: bool) -> bool:
+    """Lit un réglage booléen. Le front les stocke en `"true"` / `"false"`."""
+    raw = await SettingsRepository(db).get(key)
+    if raw is None:
+        return default
+    return raw.strip().lower() in {"1", "true", "yes", "on"}
+
+
+def compact_stems(song_dir: Path, stem_names: list[str], *, keep_wav: bool) -> None:
+    """Encode les stems, calcule les formes d'onde, puis supprime les WAV.
+
+    L'ordre est ce qui rend la purge sûre : tant que les peaks n'ont pas été
+    calculés au moins une fois, la source lossless reste la seule à pouvoir les
+    produire vite. On les grave donc pendant qu'elle est encore là.
+
+    Le tout est synchrone et tourne dans un thread : ffmpeg est le goulot, et
+    l'import n'a plus rien d'urgent à ce stade.
+    """
+    settings = get_settings()
+    encode_stems(song_dir, stem_names, settings.stem_codec)
+
+    for name in stem_names:
+        peaks_file = song_dir / f"{name}_peaks_{DEFAULT_PEAKS_SAMPLES}.json"
+        if peaks_file.exists():
+            continue
+        source = stem_source(song_dir, name)
+        if source is None:
+            continue
+        try:
+            with open(peaks_file, "w") as f:
+                json.dump(extract_peaks(source, DEFAULT_PEAKS_SAMPLES), f)
+        except Exception:
+            peaks_file.unlink(missing_ok=True)
+            log.exception("Peaks impossibles pour %s/%s", song_dir.name, name)
+
+    if not keep_wav:
+        purge_wavs(song_dir, stem_names)
+
+
+async def update_job_progress(job_id: str, progress: float) -> None:
     """Helper pour mettre à jour la progression depuis un thread worker."""
     async with get_db() as db:
         job_repo = JobRepository(db)
@@ -183,6 +278,41 @@ async def redetect_sections(song_id: str) -> list[SongSection]:
     `original.wav` n'est plus conservé sur disque (~130 Mo par chant) : il est
     reconstruit par somme des stems le temps de l'analyse, puis supprimé.
     """
+    from ..audio_analyzer import detect_sections
+
+    sections_raw = await _reanalyser(song_id, detect_sections)
+    sections = [SongSection(**s) for s in sections_raw]
+
+    async with get_db() as db:
+        await SongRepository(db).update_sections(song_id, sections)
+
+    return sections
+
+
+async def redetect_beatgrid(song_id: str) -> BeatGrid:
+    """Relance la détection de la grille rythmique.
+
+    Écrase une grille corrigée à la main : c'est le sens de la demande, et
+    l'interface prévient avant d'appeler. Le repli explicite reste le mode
+    « saut immédiat », qui n'a besoin d'aucune grille.
+    """
+    from ..audio_analyzer import detect_beatgrid
+
+    beatgrid = BeatGrid(**await _reanalyser(song_id, detect_beatgrid))
+
+    async with get_db() as db:
+        await SongRepository(db).update_beatgrid(song_id, beatgrid)
+
+    return beatgrid
+
+
+async def _reanalyser(song_id: str, analyseur):
+    """Rejoue une analyse sur l'original reconstruit à la volée.
+
+    Les deux redétections partagent la même mécanique : retrouver le chant,
+    vérifier que ses stems sont là, sommer, analyser dans un thread, jeter le
+    fichier temporaire. Seule la fonction d'analyse change.
+    """
     settings = get_settings()
 
     async with get_db() as db:
@@ -193,18 +323,10 @@ async def redetect_sections(song_id: str) -> list[SongSection]:
     if not stem_dir.is_dir():
         raise SeparationError(f"Stems introuvables pour le chant {song_id}")
 
-    from ..audio_analyzer import detect_sections
-
     loop = asyncio.get_event_loop()
 
-    def _detect() -> list[dict]:
+    def _analyser():
         with original_audio(stem_dir, stems) as original:
-            return detect_sections(original)
+            return analyseur(original)
 
-    sections_raw = await loop.run_in_executor(None, _detect)
-    sections = [SongSection(**s) for s in sections_raw]
-
-    async with get_db() as db:
-        await SongRepository(db).update_sections(song_id, sections)
-
-    return sections
+    return await loop.run_in_executor(None, _analyser)

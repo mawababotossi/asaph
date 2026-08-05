@@ -2,26 +2,43 @@
 
 from __future__ import annotations
 
-import asyncio
-import shutil
-import tempfile
+import hashlib
+import zipfile
 from pathlib import Path
+from typing import Literal
 
 import aiosqlite
 from fastapi import APIRouter, Depends, File, Form, UploadFile
 from pydantic import BaseModel, Field, field_validator
 
-from ..core.background_tasks import create_safe_task
+from ..config import get_settings
 from ..core.capabilities import has_separation_engine
 from ..core.errors import SeparationEngineMissingError, ValidationError
-from ..core.file_validator import validate_media_file
+from ..core.file_validator import (
+    ALLOWED_AUDIO_EXTENSIONS,
+    validate_media_file,
+    validate_zip_file,
+)
 from ..db.connection import db_dependency
-from ..models import BandCue, CueType, Song, SeparationJob, SongSection
+from ..models import (
+    BandCue,
+    BeatGrid,
+    CueType,
+    JobKind,
+    JobStatus,
+    Song,
+    SeparationJob,
+    SongSection,
+)
 from ..repositories.song_repo import SongRepository
 from ..repositories.job_repo import JobRepository
-from ..services.song_service import process_song
 
 router = APIRouter(prefix="/api", tags=["songs"])
+
+#: Horodatage figé des entrées d'une archive construite ici. Le ZIP stocke une
+#: date par entrée ; la laisser courir rendrait l'archive — et donc son
+#: empreinte — différente à chaque envoi des mêmes fichiers.
+_EPOCH_ZIP = (1980, 1, 1, 0, 0, 0)
 
 
 # --- DTOs --------------------------------------------------------------------
@@ -61,6 +78,22 @@ class SectionUpdate(BaseModel):
     type: str | None = None
     color: str | None = None
 
+class BeatGridUpdate(BaseModel):
+    """Grille rythmique posée par le client.
+
+    Les bornes ne sont pas décoratives : une grille à 0 BPM ou à 1 000 temps
+    par minute ne quantifie plus rien, elle bloque la lecture sur un saut qui
+    n'arrive jamais. Le champ `source` n'est pas exposé — une grille qui passe
+    par cette route vient forcément d'une correction manuelle.
+    """
+
+    bpm: float = Field(gt=20, lt=300)
+    time_signature: int = Field(default=4, ge=2, le=12)
+    beats: list[float] = Field(default_factory=list)
+    downbeats: list[float] = Field(default_factory=list)
+    source: Literal["manual"] = "manual"
+
+
 class CueCreate(BaseModel):
     timestamp: float
     type: CueType = CueType.custom
@@ -86,40 +119,170 @@ async def import_song(
     model: str = Form("bs_roformer"),
     db: aiosqlite.Connection = Depends(db_dependency),
 ):
-    """Upload un fichier audio/vidéo et lance la séparation en background."""
+    """Reçoit un fichier audio/vidéo et le met en file de séparation.
+
+    Ne sépare plus rien elle-même : depuis le Lot 6 elle empile, un ouvrier
+    dépile. La réponse revient donc en quelques dizaines de millisecondes,
+    quelle que soit la longueur de la file — et l'import survit à un arrêt du
+    serveur, ce qui n'était pas le cas d'une tâche de fond.
+
+    Un fichier déjà importé n'est pas séparé une seconde fois : la réponse
+    porte alors `duplicate: true` et l'identifiant du chant existant.
+    """
     # Avant tout le reste : sans moteur, l'import ne peut aboutir. Le refuser
     # ici évite de créer un chant qui finirait en « erreur » quelques secondes
     # plus tard, et laisse l'interface proposer l'installation.
     if not has_separation_engine():
         raise SeparationEngineMissingError()
 
-    # Valider le fichier
     await validate_media_file(file)
 
+    song_repo = SongRepository(db)
+    job_repo = JobRepository(db)
+
+    settings = get_settings()
+    settings.incoming_dir.mkdir(parents=True, exist_ok=True)
+
+    song = Song(title=title, artist=artist)
     suffix = Path(file.filename).suffix
-    tmp = tempfile.NamedTemporaryFile(delete=False, suffix=suffix)
-    content = await file.read()
-    tmp.write(content)
-    tmp.close()
-    tmp_path = Path(tmp.name)
+    destination = settings.incoming_dir / f"{song.id}{suffix}"
+    empreinte = await _recevoir(file, destination)
+
+    # Après écriture, pas avant : l'empreinte se calcule sur le flux reçu, et
+    # relire le fichier pour la calculer coûterait une seconde lecture complète.
+    existant = await song_repo.find_by_source_hash(empreinte)
+    if existant is not None:
+        destination.unlink(missing_ok=True)
+        return {
+            "song_id": existant.id,
+            "job_id": None,
+            "duplicate": True,
+            "title": existant.title,
+        }
 
     if not title:
         title = Path(file.filename).stem.replace("_", " ").replace("-", " ").title()
 
-    song = Song(title=title, artist=artist)
-    job = SeparationJob(song_id=song.id)
+    song.title = title
+    song.source_hash = empreinte
+    job = SeparationJob(song_id=song.id, model=model, source_path=str(destination))
 
-    song_repo = SongRepository(db)
-    job_repo = JobRepository(db)
     await song_repo.create(song)
     await job_repo.create(job)
 
-    create_safe_task(
-        process_song(song.id, job.id, tmp_path, model),
-        name=f"process_song_{song.id}"
+    return {"song_id": song.id, "job_id": job.id, "duplicate": False}
+
+
+@router.post("/songs/import-stems")
+async def import_stems(
+    files: list[UploadFile] = File(...),
+    title: str = Form(""),
+    artist: str = Form(""),
+    db: aiosqlite.Connection = Depends(db_dependency),
+):
+    """Importe des stems déjà séparées, sans rien séparer.
+
+    Accepte soit une archive ZIP (ce que distribuent les sites de multitracks),
+    soit les pistes en vrac. Les pistes en vrac sont rassemblées ici en une
+    archive : le job de la file porte **un** chemin de source, et c'est ce qui
+    lui permet d'être repris après un arrêt du serveur.
+
+    Contrairement à `/songs/import`, n'exige aucun moteur de séparation — c'est
+    précisément la voie ouverte aux postes qui n'en ont pas. L'analyse (BPM,
+    tonalité, sections) reste facultative et se fait au mieux côté ouvrier.
+    """
+    if not files:
+        raise ValidationError("Aucun fichier fourni")
+
+    settings = get_settings()
+    settings.incoming_dir.mkdir(parents=True, exist_ok=True)
+
+    song = Song(title=title, artist=artist)
+    destination = settings.incoming_dir / f"{song.id}.zip"
+
+    seul = files[0]
+    archive_directe = len(files) == 1 and (seul.filename or "").lower().endswith(".zip")
+
+    if archive_directe:
+        await validate_zip_file(seul)
+        empreinte = await _recevoir(seul, destination)
+        defaut = Path(seul.filename).stem
+    else:
+        for piste in files:
+            await validate_media_file(piste, allowed_extensions=ALLOWED_AUDIO_EXTENSIONS)
+        empreinte = await _emballer(files, destination)
+        defaut = "Pack de stems"
+
+    existant = await SongRepository(db).find_by_source_hash(empreinte)
+    if existant is not None:
+        destination.unlink(missing_ok=True)
+        return {
+            "song_id": existant.id,
+            "job_id": None,
+            "duplicate": True,
+            "title": existant.title,
+        }
+
+    song.title = title or defaut.replace("_", " ").replace("-", " ").strip().title()
+    song.source_hash = empreinte
+    job = SeparationJob(
+        song_id=song.id,
+        kind=JobKind.stem_import,
+        source_path=str(destination),
     )
 
-    return {"song_id": song.id, "job_id": job.id}
+    await SongRepository(db).create(song)
+    await JobRepository(db).create(job)
+
+    return {"song_id": song.id, "job_id": job.id, "duplicate": False}
+
+
+async def _emballer(files: list[UploadFile], destination: Path) -> str:
+    """Rassemble des pistes en vrac dans une archive, et rend son empreinte.
+
+    Les entrées sont triées et horodatées à une date fixe : sans cela, deux
+    envois des mêmes fichiers produiraient deux archives différentes au bit
+    près, et la déduplication par empreinte ne reconnaîtrait jamais un doublon.
+    """
+    ordonnes = sorted(files, key=lambda f: f.filename or "")
+    with zipfile.ZipFile(destination, "w", zipfile.ZIP_STORED) as zf:
+        for piste in ordonnes:
+            info = zipfile.ZipInfo(Path(piste.filename or "piste").name, _EPOCH_ZIP)
+            await piste.seek(0)
+            zf.writestr(info, await piste.read())
+
+    empreinte = hashlib.sha256()
+    with open(destination, "rb") as archive:
+        while morceau := archive.read(1024 * 1024):
+            empreinte.update(morceau)
+    return empreinte.hexdigest()
+
+
+async def _recevoir(file: UploadFile, destination: Path) -> str:
+    """Écrit le fichier reçu sur disque et rend son empreinte SHA-256.
+
+    Par morceaux, et non d'un `await file.read()` : un culte se prépare avec
+    des fichiers de plusieurs dizaines de mégaoctets, parfois des vidéos, et
+    charger l'ensemble en mémoire pour le réécrire aussitôt n'a jamais eu de
+    justification. L'empreinte se calcule au passage, sans seconde lecture.
+    """
+    empreinte = hashlib.sha256()
+    await file.seek(0)
+    with open(destination, "wb") as sortie:
+        while morceau := await file.read(1024 * 1024):
+            empreinte.update(morceau)
+            sortie.write(morceau)
+    return empreinte.hexdigest()
+
+
+@router.get("/jobs")
+async def list_jobs(db: aiosqlite.Connection = Depends(db_dependency)):
+    """La file d'attente : imports en attente et en cours, dans l'ordre de service.
+
+    Sert au premier affichage et de repli quand le flux d'évènements ne passe
+    pas. Le parcours nominal, lui, n'appelle rien de tout cela.
+    """
+    return [job.model_dump(mode="json") for job in await JobRepository(db).list_active()]
 
 
 @router.get("/jobs/{job_id}")
@@ -130,7 +293,38 @@ async def get_job_status(
     """Statut de la séparation."""
     repo = JobRepository(db)
     job = await repo.get_by_id(job_id)  # lève JobNotFoundError
-    return job.model_dump()
+    return job.model_dump(mode="json")
+
+
+@router.delete("/jobs/{job_id}")
+async def cancel_job(
+    job_id: str,
+    db: aiosqlite.Connection = Depends(db_dependency),
+):
+    """Annule un import, en attente comme en cours.
+
+    Deux cas, deux conclusions. Un job **en attente** n'appartient à personne :
+    le nettoyage se fait ici, tout de suite, et le chant à moitié créé
+    disparaît. Un job **en cours** est tenu par l'ouvrier, dans un autre
+    processus : le marquer suffit, il le verra à son prochain battement — au
+    plus cinq secondes — arrêtera sa séparation et fera le ménage lui-même.
+
+    Annuler un job déjà terminé n'est pas une erreur : c'est une course perdue
+    de peu, et le résultat souhaité est déjà là.
+    """
+    repo = JobRepository(db)
+    await repo.get_by_id(job_id)  # 404 si inconnu
+
+    avant = await repo.cancel(job_id)
+    if avant is None:
+        return {"cancelled": False, "reason": "Le traitement était déjà terminé"}
+
+    if avant.status is JobStatus.queued:
+        if avant.source_path:
+            Path(avant.source_path).unlink(missing_ok=True)
+        await SongRepository(db).delete(avant.song_id)
+
+    return {"cancelled": True, "was": avant.status.value}
 
 
 @router.get("/songs")
@@ -278,6 +472,33 @@ async def delete_section(
     song.sections = [s for s in song.sections if s.id != section_id]
     await repo.update_sections(song_id, song.sections)
     return {"ok": True}
+
+
+# --- Grille rythmique --------------------------------------------------------
+
+@router.put("/songs/{song_id}/beatgrid")
+async def update_beatgrid(
+    song_id: str,
+    beatgrid: BeatGridUpdate,
+    db: aiosqlite.Connection = Depends(db_dependency),
+):
+    """Remplace la grille rythmique, typiquement après correction manuelle."""
+    repo = SongRepository(db)
+    await repo.get_by_id(song_id)  # 404 si le chant n'existe pas
+    grille = BeatGrid(**beatgrid.model_dump())
+    await repo.update_beatgrid(song_id, grille)
+    return grille.model_dump()
+
+
+@router.post("/songs/{song_id}/beatgrid/redetect")
+async def redetect_song_beatgrid(song_id: str):
+    """Relance la détection automatique de la grille rythmique."""
+    if not has_separation_engine():
+        raise SeparationEngineMissingError()
+
+    from ..services.song_service import redetect_beatgrid
+    grille = await redetect_beatgrid(song_id)
+    return grille.model_dump()
 
 
 @router.post("/songs/{song_id}/sections/redetect")

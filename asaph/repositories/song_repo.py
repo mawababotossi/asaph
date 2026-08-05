@@ -11,7 +11,7 @@ import aiosqlite
 
 from ..config import get_settings
 from ..core.errors import SongNotFoundError
-from ..models import BandCue, Song, SongSection, SongStatus
+from ..models import BandCue, BeatGrid, Song, SongSection, SongStatus
 
 log = logging.getLogger(__name__)
 
@@ -32,14 +32,17 @@ class SongRepository:
         await self._db.execute(
             """INSERT INTO songs
                (id, title, artist, bpm, key_sig, duration, stems, sections,
-                fade_in, fade_out, cues, mixer_state, status, created_at, error)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                fade_in, fade_out, cues, beatgrid, source_hash, mixer_state,
+                status, created_at, error)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 song.id, song.title, song.artist, song.bpm, song.key,
                 song.duration, json.dumps(song.stems),
                 json.dumps([s.model_dump() for s in song.sections]),
                 song.fade_in, song.fade_out,
                 json.dumps([c.model_dump() for c in song.cues]),
+                json.dumps(song.beatgrid.model_dump()) if song.beatgrid else None,
+                song.source_hash,
                 json.dumps(song.mixer_state) if song.mixer_state else None,
                 song.status.value, song.created_at.isoformat(), song.error,
             ),
@@ -174,6 +177,27 @@ class SongRepository:
         )
         await self._db.commit()
 
+    async def find_by_source_hash(self, source_hash: str) -> Song | None:
+        """Le chant issu du même fichier, s'il existe.
+
+        Sert à ne pas relancer huit minutes de GPU sur un fichier déjà importé.
+        Un chant en erreur ne compte pas : c'est justement celui qu'on veut
+        pouvoir réessayer.
+        """
+        cursor = await self._db.execute(
+            "SELECT * FROM songs WHERE source_hash = ? AND status != ? LIMIT 1",
+            (source_hash, SongStatus.error.value),
+        )
+        row = await cursor.fetchone()
+        return self._row_to_song(row) if row else None
+
+    async def update_beatgrid(self, song_id: str, beatgrid: BeatGrid | None) -> None:
+        await self._db.execute(
+            "UPDATE songs SET beatgrid = ? WHERE id = ?",
+            (json.dumps(beatgrid.model_dump()) if beatgrid else None, song_id),
+        )
+        await self._db.commit()
+
     async def update_sections(self, song_id: str, sections: list[SongSection]) -> None:
         await self._db.execute(
             "UPDATE songs SET sections = ? WHERE id = ?",
@@ -209,6 +233,7 @@ class SongRepository:
     def _row_to_song(row: aiosqlite.Row) -> Song:
         sections_raw = json.loads(row["sections"]) if row["sections"] else []
         cues_raw = json.loads(row["cues"]) if row["cues"] else []
+        beatgrid_raw = json.loads(row["beatgrid"]) if row["beatgrid"] else None
         mixer_state_raw = json.loads(row["mixer_state"]) if row["mixer_state"] else None
         return Song(
             id=row["id"],
@@ -220,6 +245,8 @@ class SongRepository:
             stems=json.loads(row["stems"]),
             sections=[SongSection(**s) for s in sections_raw],
             cues=[BandCue(**c) for c in cues_raw],
+            beatgrid=BeatGrid(**beatgrid_raw) if beatgrid_raw else None,
+            source_hash=row["source_hash"],
             fade_in=row["fade_in"] if row["fade_in"] else 0.0,
             fade_out=row["fade_out"] if row["fade_out"] else 0.0,
             mixer_state=mixer_state_raw,

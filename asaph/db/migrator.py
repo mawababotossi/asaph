@@ -19,6 +19,9 @@ _MIGRATION_MODULES = [
     "asaph.db.migrations.v002_settings_and_pad_files",
     "asaph.db.migrations.v003_pad_packs",
     "asaph.db.migrations.v004_band_cues",
+    "asaph.db.migrations.v005_beatgrid",
+    "asaph.db.migrations.v006_job_queue",
+    "asaph.db.migrations.v007_job_kind",
 ]
 
 

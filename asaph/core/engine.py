@@ -43,7 +43,11 @@ from pathlib import Path
 from typing import Any
 
 from ..config import Settings, get_settings
-from ..core.errors import SeparationEngineMissingError, SeparationError
+from ..core.errors import (
+    SeparationCancelled,
+    SeparationEngineMissingError,
+    SeparationError,
+)
 from . import capabilities
 
 log = logging.getLogger(__name__)
@@ -152,6 +156,12 @@ async def install(settings: Settings | None = None) -> AsyncIterator[dict]:
     settings = settings or get_settings()
     racine = capabilities.engine_dir(settings)
 
+    # Retiré avant toute nouvelle tentative : si celle-ci échoue en cours de
+    # route, `engine_python()` ne doit pas continuer à déclarer prêt un
+    # environnement qu'on est justement en train de réinstaller.
+    marqueur = racine / capabilities.ENGINE_READY_MARKER
+    marqueur.unlink(missing_ok=True)
+
     hote = find_host_python()
     if hote is None:
         yield {
@@ -169,7 +179,7 @@ async def install(settings: Settings | None = None) -> AsyncIterator[dict]:
         yield {"error": f"Création de l'environnement impossible (code {code})."}
         return
 
-    python_moteur = capabilities.engine_python(settings)
+    python_moteur = capabilities._engine_venv_interpreter(settings)
     if python_moteur is None:
         yield {"error": "L'environnement a été créé mais ne contient pas d'interpréteur."}
         return
@@ -183,7 +193,20 @@ async def install(settings: Settings | None = None) -> AsyncIterator[dict]:
 
     async def _installer() -> int:
         return await _stream_command(
-            [str(python_moteur), "-m", "pip", "install", "--upgrade", source],
+            [
+                str(python_moteur), "-m", "pip", "install", "--upgrade",
+                # Index PyTorch en premier : ses roues `torch`/`torchaudio`
+                # sont compilées CPU-only, sans les dépendances CUDA
+                # (`nvidia-cublas`, `nvidia-nccl`...) que PyPI installe par
+                # défaut sur Linux — plusieurs Go de plus, inutiles sur un
+                # poste sans GPU Nvidia, et responsables à eux seuls de
+                # dépasser le quota disque de certains postes. PyPI reste la
+                # source de tout le reste (demucs, librosa...), absent de cet
+                # index.
+                "--index-url", "https://download.pytorch.org/whl/cpu",
+                "--extra-index-url", "https://pypi.org/simple",
+                source,
+            ],
             file.put,
         )
 
@@ -199,6 +222,7 @@ async def install(settings: Settings | None = None) -> AsyncIterator[dict]:
         yield {"error": f"L'installation a échoué (code {code}). Voir le journal ci-dessus."}
         return
 
+    marqueur.write_text("")
     yield {"stage": "done", "done": True, "message": "Moteur installé."}
 
 
@@ -252,6 +276,7 @@ def call(
     charge: dict,
     *,
     on_progress: Callable[[float], None] | None = None,
+    should_stop: Callable[[], bool] | None = None,
     settings: Settings | None = None,
 ) -> Any:
     """Exécute `tache` dans l'environnement du moteur et retourne son résultat.
@@ -259,8 +284,14 @@ def call(
     Bloquant : les appelants tournent déjà dans un exécuteur, et parler à un
     sous-processus depuis du code synchrone est bien plus simple à suivre.
 
+    `should_stop` est consulté entre deux lignes du protocole ; s'il répond
+    vrai, le sous-processus est arrêté et `SeparationCancelled` est levée.
+    C'est ce qui rend une annulation effective sur le GPU plutôt que
+    simplement cosmétique dans la base.
+
     Raises:
         SeparationEngineMissingError: aucun environnement moteur installé.
+        SeparationCancelled: l'appelant a demandé l'arrêt.
         SeparationError: le moteur a échoué ou n'a rien renvoyé d'exploitable.
     """
     settings = settings or get_settings()
@@ -288,6 +319,15 @@ def call(
 
     assert processus.stdout is not None
     for ligne in processus.stdout:
+        # Le seul point d'annulation possible : on ne peut pas interrompre un
+        # modèle au milieu d'un tenseur, mais on peut arrêter le processus qui
+        # le fait tourner, entre deux lignes de son protocole. Le moteur en
+        # publie plusieurs par minute, la réponse est donc quasi immédiate.
+        if should_stop is not None and should_stop():
+            processus.terminate()
+            processus.wait(timeout=10)
+            raise SeparationCancelled()
+
         ligne = ligne.strip()
         if not ligne:
             continue
@@ -369,6 +409,8 @@ def _run_child(tache: str, charge: dict) -> int:
             resultat = audio_analyzer.analyze(Path(charge["wav_path"]))
         elif tache == "detect_sections":
             resultat = audio_analyzer.detect_sections(Path(charge["wav_path"]))
+        elif tache == "detect_beatgrid":
+            resultat = audio_analyzer.detect_beatgrid(Path(charge["wav_path"]))
         else:
             _emit({"error": f"Tâche inconnue : {tache}"})
             return 2

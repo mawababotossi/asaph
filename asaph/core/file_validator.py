@@ -44,6 +44,16 @@ ALLOWED_VIDEO_MIMES = {
 
 ALLOWED_MEDIA_MIMES = ALLOWED_AUDIO_MIMES | ALLOWED_VIDEO_MIMES
 
+# Types MIME acceptés pour une archive ZIP. Voir la note dans
+# `validate_zip_file` sur la présence d'`application/octet-stream`.
+ALLOWED_ARCHIVE_MIMES = {
+    "application/zip",
+    "application/x-zip-compressed",
+    "application/x-zip",
+    "multipart/x-zip",
+    "application/octet-stream",
+}
+
 # Taille maximale (en octets) - 500 MB par défaut
 MAX_FILE_SIZE = 500 * 1024 * 1024
 
@@ -135,8 +145,19 @@ async def validate_zip_file(
         )
 
     # Vérifier le type MIME
+    #
+    # `application/octet-stream` est accepté à dessein : c'est le type que
+    # déclarent la plupart des clients qui ne consultent pas de base MIME —
+    # curl, plusieurs navigateurs sous Linux, la majorité des bibliothèques
+    # HTTP. Le refuser rejetait des archives parfaitement valides sur la seule
+    # foi d'un en-tête que l'expéditeur n'a pas choisi.
+    #
+    # Le laisser passer ne relâche rien : l'extension est déjà vérifiée
+    # au-dessus, et surtout `zipfile` lèvera `BadZipFile` à l'ouverture si le
+    # contenu n'est pas une archive. C'est cette lecture-là qui fait foi, pas
+    # une déclaration du client.
     content_type = file.content_type or ""
-    if content_type and content_type not in {"application/zip", "application/x-zip-compressed"}:
+    if content_type and content_type not in ALLOWED_ARCHIVE_MIMES:
         raise InvalidFileError(
             f"Type de fichier '{content_type}' non autorisé. "
             f"Le fichier doit être un ZIP."
