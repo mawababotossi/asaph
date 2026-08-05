@@ -15,9 +15,12 @@
 
 import * as Tone from 'tone'
 
+import { opfsCache } from './OpfsCache'
+import type { CacheUsage, OpfsCache } from './OpfsCache'
+import type { ContexteLike } from './SortieAudio'
 import { StemGraph } from './StemGraph'
-import { LoadAbortedError, loadStems } from './SongLoader'
-import { PAUSE_FADE_SECONDS, SILENCE_DB } from './types'
+import { LoadAbortedError, loadStemSubset, preferredCodec, stemUrl } from './SongLoader'
+import { PAUSE_FADE_SECONDS, SILENCE_DB, SPLICE_FADE_SECONDS } from './types'
 import type {
   EngineEvent,
   EnginePayloads,
@@ -31,18 +34,67 @@ import type {
   Unsubscribe,
 } from './types'
 
+/** Téléchargements de préchargement menés de front. */
+const PREFETCH_PARALLELE = 3
+
+export interface PrefetchOptions {
+  signal?: AbortSignal
+  onProgress?: (ratio: number) => void
+}
+
+interface ArmedJump {
+  /** Identifiant rendu par `Tone.Transport.schedule`, pour pouvoir désarmer. */
+  id: number
+  target: number
+  at: number
+  onJump?: () => void
+}
+
+export interface PrefetchResult {
+  /** Stems téléchargés à cette occasion. */
+  fetched: number
+  /** Stems déjà présents en cache. */
+  cached: number
+  /** Stems qu'on n'a pas pu mettre en cache. Le réseau prendra le relais. */
+  failed: number
+  /** Chants évincés pour tenir le budget. */
+  evicted: string[]
+}
+
 export class AudioEngine {
+  /**
+   * Cache disque des stems.
+   *
+   * Injectable pour les tests, mais surtout : le moteur ne sait rien de son
+   * fonctionnement et ne teste jamais sa disponibilité. Il le passe au
+   * chargeur, qui s'en passe si besoin.
+   */
+  private readonly cache: OpfsCache
+
   private currentGraph: StemGraph | null = null
   private currentState: EngineState = 'idle'
   private loading: AbortController | null = null
+  /** Vague tardive en vol. Distincte de `loading` : elle survit à `ready`. */
+  private background: AbortController | null = null
+  private pending: StemName[] = []
+  /** Dernier mixage appliqué, à rejouer sur les canaux nés en cours de route. */
+  private lastMix: Record<StemName, StemState> | null = null
   private frame: number | null = null
   private pauseTimer: ReturnType<typeof setTimeout> | null = null
+  private spliceTimer: ReturnType<typeof setTimeout> | null = null
+  /** Saut quantifié en attente : où aller, quand, et ce qu'il faut prévenir. */
+  private armed: ArmedJump | null = null
   private songDuration = 0
 
   private readonly listeners: { [E in EngineEvent]: Set<Handler<E>> } = {
     loadprogress: new Set(),
     ready: new Set(),
     time: new Set(),
+    stemsattached: new Set(),
+  }
+
+  constructor(cache: OpfsCache = opfsCache) {
+    this.cache = cache
   }
 
   // -------------------------------------------------------------------------
@@ -83,6 +135,34 @@ export class AudioEngine {
     return Tone.Transport.seconds
   }
 
+  /**
+   * Stems annoncés par le chant mais pas encore câblés.
+   *
+   * L'interface s'en sert pour signaler qu'un stem démuté n'est pas encore
+   * audible. Le moteur, lui, n'a rien à faire de plus : la vague tardive est
+   * déjà en vol pour tous, il n'y a pas de file d'attente à réordonner.
+   */
+  get pendingStems(): StemName[] {
+    return [...this.pending]
+  }
+
+  /**
+   * Le contexte audio réel, pour qui doit surveiller son état.
+   *
+   * Le moteur reste seul propriétaire de Tone ; ce qu'il expose ici est le
+   * `AudioContext` du navigateur, réduit à ce dont `SortieAudio` a besoin. Il
+   * peut ne pas encore exister — Tone ne le crée qu'au premier son — et `null`
+   * est alors la bonne réponse, pas une erreur.
+   */
+  get audioContext(): ContexteLike | null {
+    try {
+      const brut = Tone.getContext()?.rawContext as unknown as ContexteLike | undefined
+      return brut && typeof brut.addEventListener === 'function' ? brut : null
+    } catch {
+      return null
+    }
+  }
+
   // -------------------------------------------------------------------------
   // Cycle de vie d'un chant
   // -------------------------------------------------------------------------
@@ -101,10 +181,16 @@ export class AudioEngine {
     this.unload()
     this.currentState = 'loading'
 
+    const prioritaires = choisirPrioritaires(assets.stems, options)
+    const tardifs = assets.stems.filter((name) => !prioritaires.includes(name))
+    this.pending = tardifs
+    this.lastMix = options.stems
+
     let players
     try {
-      players = await loadStems(assets, {
+      players = await loadStemSubset(assets.id, prioritaires, {
         signal: controleur.signal,
+        cache: this.cache,
         onProgress: (ratio) => {
           if (!controleur.signal.aborted) this.emit('loadprogress', ratio)
         },
@@ -126,11 +212,12 @@ export class AudioEngine {
 
     let graph: StemGraph
     try {
-      graph = StemGraph.build(players, assets.stems, options.stems)
+      graph = StemGraph.build(players, prioritaires, options.stems)
     } catch (erreur) {
       // `build` a déjà libéré ce qu'il avait créé ; il reste à ne pas laisser
       // le moteur bloqué en « loading » pour toujours.
       this.loading = null
+      this.pending = []
       this.currentState = 'idle'
       throw erreur
     }
@@ -141,15 +228,84 @@ export class AudioEngine {
     this.setMasterVolume(options.masterVolume)
     this.currentState = 'ready'
 
-    const resultat: LoadResult = { duration: this.songDuration, stems: assets.stems }
+    const resultat: LoadResult = {
+      duration: this.songDuration,
+      stems: [...prioritaires],
+      pending: [...tardifs],
+    }
     this.emit('ready', resultat)
+
+    // Volontairement pas attendue : `load()` a rendu la main, le chant est
+    // jouable. Ce qui suit ne fait qu'enrichir un graphe déjà vivant.
+    if (tardifs.length > 0) void this.chargerVagueTardive(assets.id, tardifs, graph, options)
+
     return resultat
+  }
+
+  /**
+   * Seconde vague : les stems qu'on n'attendait pas pour déclarer le chant prêt.
+   *
+   * Toute erreur reste ici. Un stem d'appoint qui ne se charge pas est une
+   * dégradation — le chant continue avec ce qu'il a — pas une panne à faire
+   * remonter dans une promesse que plus personne n'attend.
+   */
+  private async chargerVagueTardive(
+    songId: string,
+    stems: StemName[],
+    graph: StemGraph,
+    options: LoadOptions,
+  ): Promise<void> {
+    const controleur = new AbortController()
+    this.background = controleur
+
+    let players
+    try {
+      players = await loadStemSubset(songId, stems, {
+        signal: controleur.signal,
+        cache: this.cache,
+      })
+    } catch (erreur) {
+      if (this.background === controleur) this.background = null
+      if (!(erreur instanceof LoadAbortedError)) {
+        console.warn('Stems tardifs non chargés', erreur)
+      }
+      return
+    }
+
+    // Le chant a pu changer pendant le vol : le graphe visé n'est plus le bon,
+    // et personne d'autre ne libérera ce conteneur.
+    if (controleur.signal.aborted || this.currentGraph !== graph) {
+      players.dispose()
+      if (this.background === controleur) this.background = null
+      return
+    }
+
+    this.background = null
+    let branches: StemName[]
+    try {
+      branches = graph.attach(players, stems, options.stems)
+    } catch (erreur) {
+      console.warn('Branchement des stems tardifs impossible', erreur)
+      return
+    }
+
+    this.pending = this.pending.filter((name) => !branches.includes(name))
+    // Le mixage a pu bouger pendant le vol : les canaux qui viennent de naître
+    // portent l'état du chargement, pas celui de maintenant.
+    if (this.lastMix) graph.applyMix(this.lastMix)
+    if (branches.length > 0) this.emit('stemsattached', branches)
   }
 
   /** Libère le chant courant et remet le Transport à zéro. Idempotent. */
   unload(): void {
     this.stopTicker()
     this.clearPauseTimer()
+    this.clearSpliceTimer()
+    this.cancelJump()
+    this.background?.abort()
+    this.background = null
+    this.pending = []
+    this.lastMix = null
     Tone.Transport.stop()
     Tone.Transport.cancel()
     this.currentGraph?.dispose()
@@ -194,6 +350,11 @@ export class AudioEngine {
   pause(fadeSeconds = PAUSE_FADE_SECONDS): void {
     if (!this.currentGraph) return
 
+    // Un saut armé n'a plus de sens une fois la lecture arrêtée : il
+    // rouvrirait le son sur une position que personne n'a demandée.
+    this.cancelJump()
+    this.clearSpliceTimer()
+
     this.currentGraph.rampMaster(SILENCE_DB, fadeSeconds)
     this.currentState = 'paused'
 
@@ -209,12 +370,89 @@ export class AudioEngine {
   stop(): void {
     this.stopTicker()
     this.clearPauseTimer()
+    this.clearSpliceTimer()
+    this.cancelJump()
     Tone.Transport.stop()
     if (this.currentGraph) this.currentState = 'ready'
   }
 
+  /** Déplacement brut de la tête de lecture. Sert au curseur, qui glisse en continu. */
   seek(seconds: number): void {
     Tone.Transport.seconds = seconds
+  }
+
+  /**
+   * Saut *raccordé* : le son se ferme, la tête de lecture bouge, le son revient.
+   *
+   * Deux rampes de 25 ms encadrent le déplacement — voir `SPLICE_FADE_SECONDS`
+   * pour le choix de la durée. À l'arrêt il n'y a rien à raccorder : le
+   * déplacement est immédiat, et c'est aussi ce qui garde la préparation
+   * (cliquer une section pour aller l'écouter) parfaitement réactive.
+   *
+   * Réservé aux sauts délibérés — section, boucle, saut armé. Le curseur de la
+   * forme d'onde passe toujours par `seek()` : y appliquer un fondu à chaque
+   * pixel produirait un hachis bien pire que le clic qu'on évite.
+   */
+  jumpTo(seconds: number): void {
+    const graph = this.currentGraph
+    if (!graph || this.currentState !== 'playing') {
+      this.seek(seconds)
+      return
+    }
+
+    this.clearSpliceTimer()
+    graph.rampMaster(SILENCE_DB, SPLICE_FADE_SECONDS)
+    this.spliceTimer = setTimeout(() => {
+      this.spliceTimer = null
+      // Le chant a pu changer pendant ces 25 ms : déplacer la tête de lecture
+      // d'un autre chant serait le seul vrai dégât possible ici.
+      if (this.currentGraph !== graph) return
+      Tone.Transport.seconds = seconds
+      graph.rampMaster(0, SPLICE_FADE_SECONDS)
+    }, SPLICE_FADE_SECONDS * 1000)
+  }
+
+  /**
+   * Arme un saut pour un instant précis du Transport.
+   *
+   * Le fondu de sortie doit être *terminé* quand la tête de lecture bouge :
+   * l'ordre part donc `SPLICE_FADE_SECONDS` avant l'échéance, et c'est le
+   * déplacement lui-même qui tombe sur le temps visé. Un saut déjà armé est
+   * remplacé — le dernier geste gagne, comme partout ailleurs dans le moteur.
+   *
+   * `onJump` est un rappel plutôt qu'un évènement : le moteur ignore ce qu'est
+   * une section, et l'appelant est le seul à savoir ce que ce saut voulait
+   * dire. Ajouter un cinquième évènement pour transporter une information que
+   * son unique destinataire possède déjà n'aurait rien clarifié.
+   *
+   * @param seconds  destination
+   * @param at       instant du Transport où la tête de lecture doit s'y trouver
+   */
+  armJump(seconds: number, at: number, onJump?: () => void): void {
+    this.cancelJump()
+    if (!this.currentGraph) return
+
+    const depart = Math.max(0, at - SPLICE_FADE_SECONDS)
+    const id = Tone.Transport.schedule(() => {
+      const arme = this.armed
+      this.armed = null
+      this.jumpTo(seconds)
+      arme?.onJump?.()
+    }, depart)
+
+    this.armed = { id, target: seconds, at, onJump }
+  }
+
+  /** Le saut en attente, s'il y en a un. L'interface en tire son compte à rebours. */
+  get armedJump(): { target: number; at: number } | null {
+    return this.armed ? { target: this.armed.target, at: this.armed.at } : null
+  }
+
+  /** Désarme le saut en attente. Idempotent. */
+  cancelJump(): void {
+    if (!this.armed) return
+    Tone.Transport.clear(this.armed.id)
+    this.armed = null
   }
 
   /** Programme un rappel à une position du chant (fondu de sortie automatique). */
@@ -243,6 +481,7 @@ export class AudioEngine {
   // -------------------------------------------------------------------------
 
   applyMix(mix: Record<StemName, StemState>): void {
+    this.lastMix = mix
     this.currentGraph?.applyMix(mix)
   }
 
@@ -296,6 +535,127 @@ export class AudioEngine {
     this.pauseTimer = null
   }
 
+  /**
+   * Annule un raccord en cours.
+   *
+   * Sans cela, le fondu de retour d'un saut abandonné rouvrirait le master
+   * 25 ms après une pause ou un changement de chant — un ressac de son après
+   * un silence demandé.
+   */
+  private clearSpliceTimer(): void {
+    if (this.spliceTimer === null) return
+    clearTimeout(this.spliceTimer)
+    this.spliceTimer = null
+  }
+
+  // -------------------------------------------------------------------------
+
+  // -------------------------------------------------------------------------
+  // Préchargement
+  // -------------------------------------------------------------------------
+
+  /**
+   * Met en cache disque les stems d'une liste de chants, en arrière-plan.
+   *
+   * Sert au moment d'entrer dans JOUER : à partir de là, plus rien ne doit
+   * dépendre du réseau. Un chant déjà en cache n'est pas retéléchargé, et le
+   * cache est ramené sous son budget à la fin — en épargnant précisément les
+   * chants qu'on vient de précharger.
+   *
+   * Trois téléchargements de front au plus : au-delà, le préchargement entre en
+   * concurrence avec le chargement du chant que l'utilisateur écoute, ce qui
+   * inverse exactement la priorité qu'on cherche à établir.
+   *
+   * Ne lève jamais. Un préchargement qui échoue laisse simplement le réseau
+   * faire son travail le moment venu.
+   */
+  async prefetch(songs: readonly SongAssets[], options: PrefetchOptions = {}): Promise<PrefetchResult> {
+    const { signal, onProgress } = options
+    const resultat: PrefetchResult = { fetched: 0, cached: 0, failed: 0, evicted: [] }
+
+    if (!(await this.cache.available())) return resultat
+
+    const codec = preferredCodec()
+    const taches: Array<{ songId: string; stem: string }> = []
+    for (const song of songs) {
+      for (const stem of song.stems) taches.push({ songId: song.id, stem })
+    }
+    if (taches.length === 0) return resultat
+
+    let faits = 0
+    let curseur = 0
+
+    const ouvrier = async (): Promise<void> => {
+      while (curseur < taches.length) {
+        if (signal?.aborted) return
+        const { songId, stem } = taches[curseur++]
+
+        try {
+          if (await this.cache.has(songId, stem, codec)) {
+            resultat.cached += 1
+          } else {
+            const reponse = await fetch(stemUrl(songId, stem), { signal })
+            if (!reponse.ok) throw new Error(`HTTP ${reponse.status}`)
+            await this.cache.put(songId, stem, codec, await reponse.arrayBuffer())
+            resultat.fetched += 1
+          }
+        } catch {
+          resultat.failed += 1
+        }
+
+        faits += 1
+        onProgress?.(faits / taches.length)
+      }
+    }
+
+    await Promise.all(
+      Array.from({ length: Math.min(PREFETCH_PARALLELE, taches.length) }, ouvrier),
+    )
+
+    if (!signal?.aborted) {
+      resultat.evicted = await this.cache.evict(songs.map((song) => song.id))
+    }
+    return resultat
+  }
+
+  /**
+   * Combien de stems de ces chants sont déjà sur le disque du navigateur.
+   *
+   * C'est la question du pré-vol : « si le réseau tombe maintenant, qu'est-ce
+   * qui se joue quand même ? ». Elle se compte en stems et non en chants parce
+   * qu'un chant à qui il manque une piste se charge tout de même — en moins
+   * bien, et en allant la chercher sur le réseau.
+   *
+   * Un cache indisponible rend zéro sur zéro plutôt que de lever : le pré-vol
+   * doit pouvoir dire « rien n'est en cache » sans que cela ressemble à une
+   * panne, puisque la lecture par le réseau reste parfaitement valable.
+   */
+  async cacheCoverage(
+    songs: readonly SongAssets[],
+  ): Promise<{ presents: number; total: number }> {
+    const total = songs.reduce((somme, song) => somme + song.stems.length, 0)
+    if (total === 0 || !(await this.cache.available())) return { presents: 0, total }
+
+    const codec = preferredCodec()
+    let presents = 0
+    for (const song of songs) {
+      for (const stem of song.stems) {
+        if (await this.cache.has(song.id, stem, codec)) presents += 1
+      }
+    }
+    return { presents, total }
+  }
+
+  /** Occupation du cache disque, pour l'écran de réglages. */
+  cacheUsage(): Promise<CacheUsage> {
+    return this.cache.usage()
+  }
+
+  /** Vide le cache disque. */
+  clearCache(): Promise<void> {
+    return this.cache.clear()
+  }
+
   // -------------------------------------------------------------------------
 
   /** Libère tout et coupe les abonnements. Le moteur n'est plus réutilisable. */
@@ -305,4 +665,21 @@ export class AudioEngine {
     this.unload()
     Object.values(this.listeners).forEach((abonnes) => abonnes.clear())
   }
+}
+
+/**
+ * Les stems à charger en premier.
+ *
+ * Ordre de décision : la liste explicite si elle désigne au moins un stem du
+ * chant, sinon les stems audibles d'après le mixage, sinon tout. Ce dernier
+ * repli n'est pas décoratif — un mixage où tout est coupé, ou une liste
+ * `priority` héritée d'un autre chant, produirait sans lui un `ready` sur un
+ * graphe vide, donc un chant « prêt » et muet.
+ */
+function choisirPrioritaires(stems: StemName[], options: LoadOptions): StemName[] {
+  const explicite = options.priority?.filter((name) => stems.includes(name)) ?? []
+  if (explicite.length > 0) return [...new Set(explicite)]
+
+  const audibles = stems.filter((name) => !options.stems[name]?.muted)
+  return audibles.length > 0 ? audibles : [...stems]
 }

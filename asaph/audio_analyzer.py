@@ -282,6 +282,139 @@ def detect_sections(wav_path: Path) -> list[dict]:
         }]
 
 
+# Métriques candidates pour la détection du temps fort. Le worship est
+# massivement en 4/4 ; le 3/4 existe (valses, hymnes anciens) et rien d'autre
+# n'apparaît assez souvent pour valoir le risque d'une fausse détection.
+_METRIQUES_CANDIDATES = (4, 3)
+
+# Avantage donné au 4/4 à score comparable.
+#
+# Un 4/4 dont un temps sur deux est marqué obtient un score de 3/4 presque
+# aussi bon : la structure binaire se laisse lire en ternaire dès qu'on décale
+# la phase. À égalité, le 4/4 est le pari de très loin le plus sûr sur ce
+# répertoire. La marge est volontairement faible — une valse franche la
+# dépasse largement.
+_PREFERENCE_QUATRE_TEMPS = 1.08
+
+
+def detect_beatgrid(wav_path: Path) -> dict:
+    """Detecte la grille rythmique : temps, temps forts, tempo, metrique.
+
+    Retourne `{bpm, time_signature, beats, downbeats, source}`. Les temps sont
+    en secondes depuis le debut du morceau.
+
+    Le BPM retourne est celui de la grille livree — mediane des intervalles
+    entre temps — et non l'estimation globale de `beat_track`. Les deux
+    divergent de quelques dixiemes, et c'est la grille qui sert a quantifier :
+    afficher un tempo qu'elle ne verifie pas serait un mensonge commode.
+
+    Ne leve jamais. Un chant sans grille reste jouable, il perd seulement la
+    quantification — c'est exactement le repli prevu par le mode « immediat ».
+    """
+    from .core import engine
+
+    if engine.should_delegate():
+        return engine.call("detect_beatgrid", {"wav_path": str(wav_path)})
+
+    import librosa
+    import numpy as np
+
+    log.info("Detection de la grille rythmique de %s...", wav_path)
+
+    vide = {"bpm": 0.0, "time_signature": 4, "beats": [], "downbeats": [], "source": "auto"}
+
+    try:
+        y, sr = librosa.load(str(wav_path), sr=22050, mono=True)
+
+        force = librosa.onset.onset_strength(y=y, sr=sr)
+        _, beat_frames = librosa.beat.beat_track(onset_envelope=force, sr=sr)
+        beats = librosa.frames_to_time(beat_frames, sr=sr)
+
+        if len(beats) < 2:
+            log.warning("Grille rythmique indetectable (%d temps)", len(beats))
+            return vide
+
+        bpm = _tempo_de_la_grille(np.diff(beats))
+
+        metrique, phase = _detect_downbeat_phase(force, beat_frames)
+        downbeats = beats[phase::metrique]
+
+        log.info(
+            "Grille : %.1f BPM, %d/4, %d temps, %d temps forts",
+            bpm, metrique, len(beats), len(downbeats),
+        )
+        return {
+            "bpm": round(bpm, 2),
+            "time_signature": metrique,
+            "beats": [round(float(t), 4) for t in beats],
+            "downbeats": [round(float(t), 4) for t in downbeats],
+            "source": "auto",
+        }
+
+    except Exception as e:
+        log.error("Erreur lors de la detection de la grille : %s", e)
+        return vide
+
+
+def _tempo_de_la_grille(intervalles) -> float:
+    """Deduit le BPM des ecarts entre temps, sans se laisser piper.
+
+    Deux ecueils, et un remede pour chacun.
+
+    La **quantification en trames** d'abord : librosa place les temps sur des
+    trames de 512 echantillons, soit 23 ms a 22 050 Hz. A 120 BPM un temps dure
+    21,5 trames, donc les ecarts alternent entre 21 et 22 — dont la mediane
+    vaut 22, soit 117 BPM. Une erreur de 2,5 BPM sur un metronome parfait. La
+    moyenne, elle, retombe sur 21,5 : c'est elle qu'on veut.
+
+    Les **temps manques ou dedoubles** ensuite : un seul ecart double suffit a
+    tirer une moyenne, la ou une mediane n'aurait pas bronche. D'ou l'ordre
+    retenu — la mediane sert de reference pour ecarter les intrus, la moyenne
+    fait la precision sur ce qui reste.
+    """
+    import numpy as np
+
+    reference = float(np.median(intervalles))
+    if reference <= 0:
+        return 0.0
+
+    reguliers = intervalles[np.abs(intervalles - reference) <= 0.25 * reference]
+    moyen = float(reguliers.mean()) if len(reguliers) else reference
+    return 60.0 / moyen
+
+
+def _detect_downbeat_phase(force, beat_frames) -> tuple[int, int]:
+    """Choisit la metrique et la phase du premier temps fort.
+
+    Le principe : un temps fort porte plus d'energie d'attaque que les autres.
+    Pour chaque metrique candidate et chaque phase possible, on compare
+    l'energie moyenne des temps ainsi designes a celle de tous les temps. Le
+    meilleur rapport gagne.
+
+    Retourne `(metrique, phase)` — la phase etant l'indice, dans la liste des
+    temps, du premier temps fort.
+    """
+    import numpy as np
+
+    energie = np.asarray(force)[np.asarray(beat_frames)]
+    moyenne = float(energie.mean())
+    if moyenne <= 0:
+        return 4, 0
+
+    meilleur = (4, 0, -1.0)
+    for metrique in _METRIQUES_CANDIDATES:
+        if len(energie) < metrique * 2:
+            continue
+        for phase in range(metrique):
+            score = float(energie[phase::metrique].mean()) / moyenne
+            if metrique == 4:
+                score *= _PREFERENCE_QUATRE_TEMPS
+            if score > meilleur[2]:
+                meilleur = (metrique, phase, score)
+
+    return meilleur[0], meilleur[1]
+
+
 def analyze(wav_path: Path) -> dict:
     """Analyse un fichier WAV et retourne les metadonnees audio."""
     from .core import engine

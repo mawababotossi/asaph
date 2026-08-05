@@ -30,11 +30,31 @@ class SongStatus(str, Enum):
     error = "error"
 
 
+class JobKind(str, Enum):
+    """Le métier d'un job. La file est commune, le travail ne l'est pas.
+
+    `separation` part d'un mixdown et produit des stems ; `stem_import` part de
+    stems déjà séparées et n'a donc rien à séparer. Les deux partagent l'ordre
+    de service, la reprise et l'annulation — d'où une seule file.
+    """
+
+    separation = "separation"
+    stem_import = "stem_import"
+
+
 class JobStatus(str, Enum):
     queued = "queued"
     processing = "processing"
     done = "done"
     error = "error"
+    cancelled = "cancelled"
+
+
+#: États dont plus rien ne sort. L'ouvrier n'y touche plus, le flux d'évènements
+#: peut cesser de les suivre, et la source sur disque peut être effacée.
+TERMINAL_JOB_STATUSES = frozenset(
+    {JobStatus.done, JobStatus.error, JobStatus.cancelled}
+)
 
 
 # ---------------------------------------------------------------------------
@@ -58,6 +78,26 @@ class SongSection(BaseModel):
     color: str = ""
 
 
+class BeatGrid(BaseModel):
+    """Grille rythmique d'un chant : où tombent les temps, et lesquels sont forts.
+
+    C'est ce qui transforme un saut de section en geste musical. Les deux
+    listes sont en secondes depuis le début du morceau, et `downbeats` est un
+    sous-ensemble de `beats` — la redondance est volontaire : le client
+    quantifie sur l'une ou l'autre sans avoir à refaire le tri à chaque saut.
+
+    `source` distingue une grille détectée d'une grille corrigée à la main.
+    La détection se trompe sur du worship rubato ; une correction manuelle ne
+    doit pas être écrasée par une redétection silencieuse.
+    """
+
+    bpm: float = 0.0
+    time_signature: int = 4
+    beats: list[float] = Field(default_factory=list)
+    downbeats: list[float] = Field(default_factory=list)
+    source: Literal["auto", "manual"] = "auto"
+
+
 class BandCue(BaseModel):
     id: str = Field(default_factory=_uuid)
     timestamp: float          # Position en secondes
@@ -79,6 +119,9 @@ class Song(BaseModel):
     fade_in: float = 0.0   # seconds, 0 = disabled
     fade_out: float = 0.0  # seconds, 0 = disabled
     cues: list[BandCue] = Field(default_factory=list)
+    beatgrid: BeatGrid | None = None  # None = chant importé avant le Lot 5, ou détection échouée
+    #: SHA-256 du fichier importé. Sert à ne pas séparer deux fois le même.
+    source_hash: str | None = None
     mixer_state: dict | None = None # dictionary containing volumes/mutes
     status: SongStatus = SongStatus.importing
     created_at: datetime = Field(default_factory=_now)
@@ -86,12 +129,30 @@ class Song(BaseModel):
 
 
 class SeparationJob(BaseModel):
+    """Une séparation à faire, ou en cours, ou faite.
+
+    Depuis le Lot 6 cet objet **est** la file d'attente : il porte de quoi
+    reprendre le travail après un arrêt du serveur — la source sur disque, le
+    nombre de tentatives déjà faites, et la dernière fois qu'un ouvrier a donné
+    signe de vie.
+    """
+
     id: str = Field(default_factory=_uuid)
     song_id: str
     status: JobStatus = JobStatus.queued
     progress: float = 0.0
+    #: Le métier du job. Par défaut la séparation — c'était le seul avant v007.
+    kind: JobKind = JobKind.separation
+    #: Modèle de séparation. Sans objet pour un `stem_import`, qui ne sépare rien.
     model: str = "htdemucs_6s"
     error: str | None = None
+    created_at: datetime = Field(default_factory=_now)
+    started_at: datetime | None = None
+    #: Dernier signe de vie de l'ouvrier. Périmé = job à reprendre.
+    heartbeat_at: datetime | None = None
+    attempts: int = 0
+    #: Fichier d'origine, conservé jusqu'à la fin du job. `None` = plus rien à séparer.
+    source_path: str | None = None
 
 
 class PadPack(BaseModel):

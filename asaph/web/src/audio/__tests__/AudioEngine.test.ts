@@ -9,15 +9,16 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { AudioEngine } from '../AudioEngine'
-import { LoadAbortedError, stemUrl } from '../SongLoader'
+import { LoadAbortedError, preferredCodec, resetCodecNegocie, stemUrl } from '../SongLoader'
 import type { SongAssets, StemName, StemState } from '../types'
 import * as Tone from '../../test/mocks/tone'
-import type { MockParam } from '../../test/mocks/tone'
+import type { MockNode, MockParam } from '../../test/mocks/tone'
 import { toneRegistry } from '../../test/mocks/tone'
 
 // Le moteur est typé contre le vrai Tone.js ; à l'exécution, l'alias de
 // `vitest.config.ts` y substitue le mock.
 const asParam = (param: unknown) => param as unknown as MockParam
+const asNode = (node: unknown) => node as unknown as MockNode
 
 const STEMS: StemName[] = ['vocals', 'drums', 'bass', 'guitar', 'piano', 'other']
 
@@ -35,6 +36,40 @@ const chant = (id = 'song', duration: number | null = 200): SongAssets => ({
   duration,
 })
 
+/**
+ * Attend que la vague tardive se soit branchée.
+ *
+ * Elle n'est jamais attendue par `load()` — c'est tout l'intérêt : le chant est
+ * déclaré prêt sans elle. Les tests qui décrivent le graphe complet doivent
+ * donc l'attendre explicitement.
+ */
+function attendreStemsTardifs(moteur: AudioEngine, timeoutMs = 1000): Promise<void> {
+  if (moteur.pendingStems.length === 0) return Promise.resolve()
+  return new Promise<void>((resolve, reject) => {
+    const limite = setTimeout(() => {
+      stop()
+      reject(new Error('Les stems tardifs ne sont jamais arrivés'))
+    }, timeoutMs)
+    const stop = moteur.on('stemsattached', () => {
+      if (moteur.pendingStems.length > 0) return
+      clearTimeout(limite)
+      stop()
+      resolve()
+    })
+  })
+}
+
+/**
+ * Laisse le chargeur atteindre la création du conteneur Tone.
+ *
+ * Depuis le cache disque du Lot 4, `loadStemSubset` interroge l'OPFS avant de
+ * créer les `Players` : une micro-tâche s'intercale entre l'appel à `load()` et
+ * l'existence du conteneur que `flushToneLoads()` doit débloquer.
+ */
+async function laisserCreerLesPlayers(fois = 5): Promise<void> {
+  for (let i = 0; i < fois; i++) await Promise.resolve()
+}
+
 let engine: AudioEngine
 
 beforeEach(() => {
@@ -50,6 +85,7 @@ describe('machine à états', () => {
     const chargement = engine.load(chant(), { stems: mixage(), masterVolume: 80 })
     expect(engine.state).toBe('loading')
 
+    await laisserCreerLesPlayers()
     Tone.flushToneLoads()
     await chargement
     expect(engine.state).toBe('ready')
@@ -98,6 +134,8 @@ describe('load', () => {
       stems: mixage({ drums: { volume: 40, pan: -0.5 }, guitar: { muted: true } }),
       masterVolume: 55,
     })
+    // `guitar` est coupé : il arrive dans la vague tardive.
+    await attendreStemsTardifs(engine)
 
     const graphe = engine.graph!
     expect(graphe.channel('drums')!.pan.value).toBe(-0.5)
@@ -133,7 +171,12 @@ describe('load', () => {
     Tone.setToneLoadMode('manual')
 
     const premier = engine.load(chant('lent'), { stems: mixage(), masterVolume: 80 })
+    // Le premier conteneur doit exister avant d'être abandonné : sans cette
+    // attente, le second `load()` l'annulerait avant sa création et le test ne
+    // prouverait plus qu'il a bien été libéré.
+    await laisserCreerLesPlayers()
     const second = engine.load(chant('rapide', 120), { stems: mixage(), masterVolume: 80 })
+    await laisserCreerLesPlayers()
 
     Tone.flushToneLoads()
 
@@ -231,6 +274,141 @@ describe('transport', () => {
   })
 })
 
+/**
+ * Le raccord de 25 ms, mesuré sur ce qu'on peut mesurer.
+ *
+ * Le critère du plan — « pas de discontinuité > 0,1 en amplitude sur un rendu
+ * `OfflineAudioContext` » — n'est pas atteignable ici : jsdom n'a pas de Web
+ * Audio, et le mock Tone ne produit aucun échantillon (c'est un choix assumé,
+ * expliqué en tête de `mocks/tone.ts`). Ce qui est vérifié à la place, c'est la
+ * **propriété qui rend le clic impossible** : la tête de lecture ne bouge
+ * jamais avant que le master ne soit descendu au silence. Le rendu hors ligne
+ * reste à faire sur navigateur réel.
+ */
+describe('raccord au saut', () => {
+  beforeEach(async () => {
+    await engine.load(chant(), { stems: mixage(), masterVolume: 80 })
+  })
+
+  it('ferme le son, déplace la tête de lecture, puis rouvre', async () => {
+    await engine.start()
+    vi.useFakeTimers()
+    try {
+      const rampes = asParam(engine.graph!.master.volume).rampCalls
+      const avant = rampes.length
+
+      engine.jumpTo(48)
+
+      // Rien n'a bougé : seul le fondu de sortie est parti.
+      expect(rampes.slice(avant)).toEqual([{ value: -60, duration: 0.025 }])
+      expect(Tone.Transport.seconds).toBe(0)
+
+      vi.advanceTimersByTime(25)
+
+      expect(Tone.Transport.seconds).toBe(48)
+      expect(rampes.at(-1)).toEqual({ value: 0, duration: 0.025 })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('saute sans fondu à l’arrêt : il n’y a rien à raccorder', () => {
+    const avant = asParam(engine.graph!.master.volume).rampCalls.length
+
+    engine.jumpTo(48)
+
+    expect(Tone.Transport.seconds).toBe(48)
+    expect(asParam(engine.graph!.master.volume).rampCalls).toHaveLength(avant)
+  })
+
+  it('ne rouvre pas le son sur un chant qu’on vient de quitter', async () => {
+    await engine.start()
+    vi.useFakeTimers()
+    try {
+      const master = asParam(engine.graph!.master.volume)
+      engine.jumpTo(48)
+      engine.unload()
+      vi.advanceTimersByTime(25)
+
+      expect(master.rampCalls.at(-1)).toEqual({ value: -60, duration: 0.025 })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
+
+describe('saut armé', () => {
+  beforeEach(async () => {
+    await engine.load(chant(), { stems: mixage(), masterVolume: 80 })
+    await engine.start()
+  })
+
+  it('programme le déplacement pour qu’il tombe sur l’instant visé', () => {
+    engine.armJump(48, 12)
+
+    // Le fondu part 25 ms avant l'échéance : c'est le déplacement lui-même,
+    // et non le début du fondu, qui doit tomber sur le temps fort.
+    expect(Tone.Transport.scheduled).toHaveLength(1)
+    expect(Tone.Transport.scheduled[0].time).toBeCloseTo(11.975, 6)
+    expect(engine.armedJump).toEqual({ target: 48, at: 12 })
+  })
+
+  it('ne programme jamais avant le début du chant', () => {
+    engine.armJump(48, 0.01)
+
+    expect(Tone.Transport.scheduled[0].time).toBe(0)
+  })
+
+  it('saute et prévient quand l’échéance arrive', () => {
+    vi.useFakeTimers()
+    try {
+      const prevenu = vi.fn()
+      engine.armJump(48, 12, prevenu)
+
+      Tone.Transport.scheduled[0].callback()
+      vi.advanceTimersByTime(25)
+
+      expect(Tone.Transport.seconds).toBe(48)
+      expect(prevenu).toHaveBeenCalledOnce()
+      expect(engine.armedJump).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('le dernier saut armé remplace le précédent', () => {
+    engine.armJump(48, 12)
+    engine.armJump(96, 16)
+
+    expect(Tone.Transport.scheduled).toHaveLength(1)
+    expect(engine.armedJump).toEqual({ target: 96, at: 16 })
+  })
+
+  it('cancelJump désarme et n’est pas rejouable', () => {
+    engine.armJump(48, 12)
+    engine.cancelJump()
+    engine.cancelJump()
+
+    expect(Tone.Transport.scheduled).toHaveLength(0)
+    expect(engine.armedJump).toBeNull()
+  })
+
+  it('la pause désarme le saut', () => {
+    engine.armJump(48, 12)
+    engine.pause(0.1)
+
+    expect(engine.armedJump).toBeNull()
+    expect(Tone.Transport.scheduled).toHaveLength(0)
+  })
+
+  it('changer de chant désarme le saut', async () => {
+    engine.armJump(48, 12)
+    await engine.load(chant('autre'), { stems: mixage(), masterVolume: 80 })
+
+    expect(engine.armedJump).toBeNull()
+  })
+})
+
 describe('évènements', () => {
   it('émet ready avec la durée retenue', async () => {
     const recu: number[] = []
@@ -263,8 +441,148 @@ describe('évènements', () => {
   })
 })
 
+describe('chargement par priorité', () => {
+  it('déclare le chant prêt sans attendre les stems coupés', async () => {
+    const resultat = await engine.load(chant(), {
+      stems: mixage({ vocals: { muted: true }, guitar: { muted: true } }),
+      masterVolume: 80,
+    })
+
+    expect(resultat.stems).toEqual(['drums', 'bass', 'piano', 'other'])
+    expect(resultat.pending).toEqual(['vocals', 'guitar'])
+    expect(engine.state).toBe('ready')
+    // Un seul conteneur pour l'instant : la seconde vague n'est pas arrivée.
+    expect(engine.graph!.stems).toEqual(['drums', 'bass', 'piano', 'other'])
+  })
+
+  it('branche les stems coupés en cours de route, sans toucher aux premiers', async () => {
+    await engine.load(chant(), { stems: mixage({ vocals: { muted: true } }), masterVolume: 80 })
+    const premierCanal = engine.graph!.channel('drums')
+
+    const branches: StemName[][] = []
+    engine.on('stemsattached', (arrives) => branches.push(arrives))
+    await attendreStemsTardifs(engine)
+
+    expect(branches).toEqual([['vocals']])
+    expect(engine.pendingStems).toEqual([])
+    expect(engine.graph!.player('vocals')).not.toBeNull()
+    expect(engine.graph!.channel('vocals')!.mute).toBe(true)
+    // Le canal de la première vague est le même objet : rien n'a été recâblé.
+    expect(engine.graph!.channel('drums')).toBe(premierCanal)
+  })
+
+  it('arrime les stems tardifs au Transport, comme les premiers', async () => {
+    await engine.load(chant(), { stems: mixage({ vocals: { muted: true } }), masterVolume: 80 })
+    await attendreStemsTardifs(engine)
+
+    // `sync().start(0)` : même horloge que les stems de la première vague,
+    // c'est ce qui interdit toute dérive au branchement à chaud.
+    const tardif = asNode(engine.graph!.player('vocals'))
+    const premier = asNode(engine.graph!.player('drums'))
+    expect(tardif.startCalls).toEqual(premier.startCalls)
+    expect(tardif.startCalls).toEqual([[0]])
+  })
+
+  it('charge tout d’un coup quand aucun stem n’est audible', async () => {
+    const tousCoupes = mixage(
+      Object.fromEntries(STEMS.map((name) => [name, { muted: true }])) as Parameters<
+        typeof mixage
+      >[0],
+    )
+
+    const resultat = await engine.load(chant(), { stems: tousCoupes, masterVolume: 80 })
+
+    // Sans ce repli, `ready` porterait sur un graphe vide : un chant « prêt »
+    // et définitivement muet.
+    expect(resultat.stems).toEqual(STEMS)
+    expect(resultat.pending).toEqual([])
+  })
+
+  it('respecte une liste de priorité explicite', async () => {
+    const resultat = await engine.load(chant(), {
+      stems: mixage(),
+      masterVolume: 80,
+      priority: ['piano', 'bass'],
+    })
+
+    expect(resultat.stems).toEqual(['piano', 'bass'])
+    expect(resultat.pending).toEqual(['vocals', 'drums', 'guitar', 'other'])
+  })
+
+  it('ignore une priorité étrangère au chant plutôt que de tout retarder', async () => {
+    const resultat = await engine.load(
+      { id: 'court', stems: ['drums', 'bass'], duration: 100 },
+      { stems: mixage(), masterVolume: 80, priority: ['piano'] },
+    )
+
+    expect(resultat.stems).toEqual(['drums', 'bass'])
+    expect(resultat.pending).toEqual([])
+  })
+
+  it('n’attache pas la vague tardive d’un chant abandonné, et libère son conteneur', async () => {
+    Tone.setToneLoadMode('manual')
+    const premier = engine.load(chant('a'), {
+      stems: mixage({ vocals: { muted: true } }),
+      masterVolume: 80,
+    })
+    await laisserCreerLesPlayers()
+    Tone.flushToneLoads() // première vague du chant « a »
+    await premier
+
+    // Le chant change alors que la vague tardive de « a » est encore en vol.
+    await laisserCreerLesPlayers()
+    const second = engine.load(chant('b'), { stems: mixage(), masterVolume: 80 })
+    await laisserCreerLesPlayers()
+    Tone.flushToneLoads()
+    await second
+    Tone.setToneLoadMode('auto')
+    await new Promise((r) => setTimeout(r, 20))
+
+    expect(engine.graph!.stems).toEqual(STEMS)
+    // Trois conteneurs créés — deux pour « a », un pour « b » —, et seul celui
+    // du chant courant est vivant.
+    expect(toneRegistry().created('Players')).toBe(3)
+    expect(toneRegistry().alive('Players')).toBe(1)
+  })
+})
+
 describe('URL des stems', () => {
-  it('pointe la route servie par le backend', () => {
+  /** Substitue une réponse de `canPlayType` le temps d'un test. */
+  const simulerCanPlayType = (reponse: string) => {
+    resetCodecNegocie()
+    const espion = vi
+      .spyOn(HTMLMediaElement.prototype, 'canPlayType')
+      .mockReturnValue(reponse as CanPlayTypeResult)
+    return () => {
+      espion.mockRestore()
+      resetCodecNegocie()
+    }
+  }
+
+  it('demande l\'Opus quand le navigateur le lit', () => {
+    const restaurer = simulerCanPlayType('probably')
+    expect(stemUrl('abc123', 'vocals')).toBe('/api/songs/abc123/stems/vocals.opus')
+    restaurer()
+  })
+
+  it('se replie sur le Vorbis quand l\'Opus n\'est pas lisible', () => {
+    const restaurer = simulerCanPlayType('')
     expect(stemUrl('abc123', 'vocals')).toBe('/api/songs/abc123/stems/vocals.ogg')
+    restaurer()
+  })
+
+  it('ne sonde le navigateur qu\'une fois par session', () => {
+    resetCodecNegocie()
+    const espion = vi
+      .spyOn(HTMLMediaElement.prototype, 'canPlayType')
+      .mockReturnValue('probably' as CanPlayTypeResult)
+
+    stemUrl('a', 'vocals')
+    stemUrl('b', 'drums')
+    preferredCodec()
+
+    expect(espion).toHaveBeenCalledTimes(1)
+    espion.mockRestore()
+    resetCodecNegocie()
   })
 })
