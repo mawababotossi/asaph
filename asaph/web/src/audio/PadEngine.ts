@@ -1,23 +1,35 @@
 /**
- * Le moteur de pad : nappe de synthé ou fichier bouclé, avec sa chaîne d'effets.
+ * Le moteur de pad : nappe de synthé ou fichier, avec sa chaîne d'effets.
  *
  * Deux sources possibles pour un même graphe de sortie :
  *
- *     PolySynth ─┐
- *                ├─► Filter → Chorus → Delay → Reverb → Volume → destination
- *     Player ────┘   (le fichier court-circuite les effets : il est déjà traité)
+ *     PolySynth ──► Filter → Chorus → Delay → Reverb ─┐
+ *                                                     ├─► Volume → destination
+ *     GranularPad ─────────────────────────────────────┘
+ *
+ * Le fichier court-circuite les effets : il est déjà traité, et `GranularPad`
+ * porte son propre filtrage. Il n'est plus lu par un `Player` en boucle mais
+ * par synthèse granulaire — voir `GranularPad` pour le pourquoi. Ce que ça
+ * change ici : une transposition ne demande plus forcément un fondu enchaîné
+ * vers un autre fichier, elle peut *glisser* sur le fichier courant.
  *
  * L'attente du chargement d'un fichier passe par une promesse sur `onload`,
  * là où l'ancien code sondait `player.loaded` toutes les 50 ms avec un
  * `setInterval` doublé d'un `setTimeout` de garde à 10 s — deux minuteries qui
  * survivaient au changement de chant.
+ *
+ * Le son décodé, lui, ne meurt pas avec le graphe : il vit dans `padBuffers`.
+ * Détruire et reconstruire un `PadEngine` ne coûte donc plus un décodage de
+ * quinze minutes de MP3 — voir ce module pour le pourquoi et le budget.
  */
 
 import * as Tone from 'tone'
 
+import { GranularPad } from './GranularPad'
+import type { PadPreset } from './types'
 import { SILENCE_DB } from './types'
 
-export type PadPreset = 'warm' | 'bright' | 'strings'
+export type { PadPreset }
 
 interface PresetConfig {
   oscillator: { type: string; count: number; spread: number }
@@ -50,9 +62,6 @@ const PRESETS: Record<PadPreset, PresetConfig> = {
 /** Compense le voicing large (6 notes au lieu de 4). */
 const SYNTH_VOLUME_DB = -6
 
-/** Les fichiers de pad démarrent à 3 s : le début contient souvent une attaque. */
-export const PAD_FILE_OFFSET_SECONDS = 3
-
 export class PadEngine {
   private synth: Tone.PolySynth | null = null
   private filter: Tone.Filter | null = null
@@ -61,8 +70,7 @@ export class PadEngine {
   private reverb: Tone.Reverb | null = null
   private lfo: Tone.LFO | null = null
   private gain: Tone.Volume | null = null
-  private filePlayer: Tone.Player | null = null
-  private filePlayerReady: Promise<void> | null = null
+  private file: GranularPad | null = null
 
   /**
    * Les nœuds d'un fondu enchaîné en cours, qui survivent volontairement à leur
@@ -71,7 +79,20 @@ export class PadEngine {
    */
   private readonly fading = new Set<Tone.ToneAudioNode>()
 
+  /** Même chose pour les pads granulaires, qui ne sont pas des nœuds Tone. */
+  private readonly fadingFiles = new Set<GranularPad>()
+
   private fadeTimers = new Set<ReturnType<typeof setTimeout>>()
+
+  /**
+   * Injecté jusqu'à `GranularPad` pour que les points d'entrée aléatoires des
+   * couches soient reproductibles en test.
+   */
+  private readonly random: () => number
+
+  constructor(options: { random?: () => number } = {}) {
+    this.random = options.random ?? Math.random
+  }
 
   /** Débloque le contexte audio. À appeler depuis un geste utilisateur. */
   async resume(): Promise<void> {
@@ -83,7 +104,17 @@ export class PadEngine {
   }
 
   get hasFilePlayer(): boolean {
-    return this.filePlayer !== null
+    return this.file !== null
+  }
+
+  /**
+   * Le fichier courant est-il déjà décodé ?
+   *
+   * L'appelant s'en sert pour savoir s'il peut ouvrir le volume tout de suite
+   * ou s'il doit attendre le fichier pour armer son fondu d'entrée.
+   */
+  get isFileAudible(): boolean {
+    return this.file?.isAudible ?? false
   }
 
   /** Construit la chaîne d'effets. Détruit la précédente s'il en restait une. */
@@ -164,21 +195,21 @@ export class PadEngine {
     return true
   }
 
-  /** Branche un fichier de pad. La promesse de chargement est mémorisée. */
-  attachFile(url: string): void {
+  /**
+   * Branche un fichier de pad, transposé de `semitones` par rapport à la note
+   * qu'il contient.
+   */
+  attachFile(url: string, preset: PadPreset = 'warm', semitones = 0): void {
     if (!this.gain) return
 
-    let resoudre: () => void = () => {}
-    this.filePlayerReady = new Promise<void>((resolve) => {
-      resoudre = resolve
-    })
+    // Le fichier sortant est libéré ici, sauf s'il est déjà confié à un fondu
+    // en cours — c'est ce dernier qui le libérera à son échéance.
+    if (this.file && !this.fadingFiles.has(this.file)) this.file.dispose()
 
-    this.filePlayer = new Tone.Player({
-      url,
-      loop: true,
-      autostart: false,
-      onload: () => resoudre(),
-    }).connect(this.gain)
+    const file = new GranularPad({ random: this.random })
+    file.load(url, preset, semitones)
+    file.output?.connect(this.gain)
+    this.file = file
   }
 
   /**
@@ -187,18 +218,20 @@ export class PadEngine {
    * ce qui est exactement le comportement voulu, sans laisser d'horloge
    * derrière soi.
    */
-  async startFile(offsetSeconds = PAD_FILE_OFFSET_SECONDS): Promise<void> {
-    const player = this.filePlayer
-    if (!player) return
+  async startFile(): Promise<void> {
+    const file = this.file
+    if (!file) return
 
-    await this.filePlayerReady
-    if (this.filePlayer !== player) return // remplacé entre-temps
+    await file.start()
+  }
 
-    try {
-      player.start(0, offsetSeconds)
-    } catch {
-      /* player libéré pendant l'attente */
-    }
+  /**
+   * Transpose le fichier courant. Avec un `glideSeconds` non nul la nappe
+   * module au lieu de sauter — c'est ce qu'un fondu enchaîné entre deux
+   * fichiers ne sait pas faire.
+   */
+  transposeFile(semitones: number, glideSeconds = 0): void {
+    this.file?.setTranspose(semitones, glideSeconds)
   }
 
   setVolume(db: number): void {
@@ -220,66 +253,71 @@ export class PadEngine {
   /**
    * Fondu enchaîné vers un autre fichier : l'ancien s'éteint sur une sortie
    * dédiée pendant que le nouveau monte sur la sortie principale.
+   *
+   * Les deux rampes partent **au même instant**, celui où le nouveau fichier
+   * sonne réellement. L'ancien s'éteignait autrefois dès l'appel, sans attendre
+   * personne : si le nouveau mettait trois secondes à se décoder, le fondu
+   * laissait un trou de trois secondes — exactement là où le pad est censé
+   * couvrir le passage d'un chant à l'autre. Un pad déjà en cache démarre dans
+   * la foulée et le décalage ne se voit pas ; un pad froid fait maintenant
+   * patienter l'ancien au lieu de couper.
    */
-  crossfadeTo(url: string, targetDb: number, seconds: number): void {
+  crossfadeTo(
+    url: string,
+    targetDb: number,
+    seconds: number,
+    preset: PadPreset = 'warm',
+    semitones = 0,
+  ): void {
     if (!this.gain) return
 
-    const ancien = this.filePlayer
+    const ancien = this.file
+    let sortieTemporaire: Tone.Volume | null = null
     if (ancien) {
-      const sortieTemporaire = new Tone.Volume(targetDb).toDestination()
-      ancien.disconnect()
-      ancien.connect(sortieTemporaire)
-      sortieTemporaire.volume.rampTo(SILENCE_DB, seconds)
+      // Le niveau de départ est celui qu'on entend à cet instant, pas la cible :
+      // enchaîner au milieu d'un fondu d'entrée faisait sinon remonter l'ancien
+      // d'un coup avant de le redescendre.
+      sortieTemporaire = new Tone.Volume(this.gain.volume.value).toDestination()
+      ancien.output?.disconnect()
+      ancien.output?.connect(sortieTemporaire)
 
-      this.fading.add(ancien)
+      this.fadingFiles.add(ancien)
       this.fading.add(sortieTemporaire)
-
-      const minuterie = setTimeout(() => {
-        this.fadeTimers.delete(minuterie)
-        this.retirerDuFondu(ancien)
-        this.retirerDuFondu(sortieTemporaire)
-      }, seconds * 1000 + 200)
-      this.fadeTimers.add(minuterie)
     }
 
-    this.attachFile(url)
+    this.attachFile(url, preset, semitones)
     this.gain.volume.value = SILENCE_DB
+
+    const sortant = sortieTemporaire
     void this.startFile().then(() => {
       this.gain?.volume.rampTo(targetDb, seconds)
+      if (!ancien || !sortant) return
+
+      sortant.volume.rampTo(SILENCE_DB, seconds)
+      const minuterie = setTimeout(() => {
+        this.fadeTimers.delete(minuterie)
+        this.retirerFichierDuFondu(ancien)
+        this.retirerDuFondu(sortant)
+      }, seconds * 1000 + 200)
+      this.fadeTimers.add(minuterie)
     })
   }
 
   private retirerDuFondu(node: Tone.ToneAudioNode): void {
     if (!this.fading.has(node)) return
     this.fading.delete(node)
-    try {
-      const player = node as Tone.Player
-      if (typeof player.stop === 'function' && 'loop' in player) {
-        player.loop = false
-        player.stop()
-      }
-    } catch {
-      /* noop */
-    }
     node.dispose()
+  }
+
+  private retirerFichierDuFondu(file: GranularPad): void {
+    if (!this.fadingFiles.has(file)) return
+    this.fadingFiles.delete(file)
+    file.dispose()
   }
 
   /** Coupe tout son immédiatement, fondus en cours compris. */
   stopAll(): void {
-    this.fadeTimers.forEach(clearTimeout)
-    this.fadeTimers.clear()
-    this.fading.forEach((node) => this.retirerDuFondu(node))
-    this.fading.clear()
-
     this.releaseAll()
-    if (this.filePlayer) {
-      try {
-        this.filePlayer.loop = false
-        this.filePlayer.stop()
-      } catch {
-        /* jamais démarré */
-      }
-    }
     try {
       this.gain?.disconnect()
     } catch {
@@ -301,26 +339,12 @@ export class PadEngine {
       }
     })
     this.fading.clear()
+    this.fadingFiles.forEach((file) => file.dispose())
+    this.fadingFiles.clear()
 
-    const noeuds = [
-      this.filePlayer,
-      this.synth,
-      this.filter,
-      this.chorus,
-      this.delay,
-      this.reverb,
-      this.lfo,
-      this.gain,
-    ]
+    this.file?.dispose()
 
-    if (this.filePlayer) {
-      try {
-        this.filePlayer.loop = false
-        this.filePlayer.stop()
-      } catch {
-        /* jamais démarré */
-      }
-    }
+    const noeuds = [this.synth, this.filter, this.chorus, this.delay, this.reverb, this.lfo, this.gain]
 
     for (const node of noeuds) {
       if (!node) continue
@@ -339,7 +363,6 @@ export class PadEngine {
     this.reverb = null
     this.lfo = null
     this.gain = null
-    this.filePlayer = null
-    this.filePlayerReady = null
+    this.file = null
   }
 }

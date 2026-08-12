@@ -5,6 +5,46 @@ const ALL_KEYS = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B
 
 const FOCUS_RING = "focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d946ef]"
 
+/** Interrupteur étiqueté, à la hauteur des boutons voisins. */
+function Bascule({
+  label,
+  aria,
+  value,
+  onChange,
+}: {
+  label: string
+  aria: string
+  value: boolean
+  onChange: (value: boolean) => void
+}) {
+  return (
+    <button
+      onClick={() => onChange(!value)}
+      role="switch"
+      aria-checked={value}
+      aria-label={aria}
+      className={`flex h-7 items-center justify-between gap-1 px-1.5 rounded-sm transition-colors ${FOCUS_RING} ${
+        value ? 'bg-[#10b981]/20' : 'bg-[#3a3a3a] hover:bg-[#4a4a4a]'
+      }`}
+    >
+      <span className={`text-[9px] font-bold ${value ? 'text-[#10b981]' : 'text-[#9ca3af]'}`}>
+        {label}
+      </span>
+      <span
+        className={`relative inline-flex h-3 w-6 shrink-0 items-center rounded-sm transition-colors ${
+          value ? 'bg-[#10b981]' : 'bg-[#4a4a4a]'
+        }`}
+      >
+        <span
+          className={`inline-block h-2 w-2 transform rounded-sm bg-white transition-transform ${
+            value ? 'translate-x-3.5' : 'translate-x-0.5'
+          }`}
+        />
+      </span>
+    </button>
+  )
+}
+
 export function PadPanel() {
   const padVolume = usePlayerStore(s => s.padVolume)
   const setPadVolume = usePlayerStore(s => s.setPadVolume)
@@ -16,6 +56,8 @@ export function PadPanel() {
   const setPadPreset = usePlayerStore(s => s.setPadPreset)
   const padAutoTransition = usePlayerStore(s => s.padAutoTransition)
   const setPadAutoTransition = usePlayerStore(s => s.setPadAutoTransition)
+  const padContinuous = usePlayerStore(s => s.settings.pad_continuous)
+  const updateSetting = usePlayerStore(s => s.updateSetting)
 
   const currentSongKey = usePlayerStore(s => s.currentSongKey)
   const effectiveKey = padKey ?? currentSongKey ?? 'C'
@@ -116,19 +158,22 @@ export function PadPanel() {
             </div>
           </div>
 
-          {/* Auto Transition */}
+          {/* Tenue de la nappe */}
           <div>
-            <span className="text-[#9ca3af] text-[10px] font-medium uppercase tracking-wide block mb-1">Auto</span>
-            <div className="flex items-center justify-center h-[calc(100%-1.25rem)]">
-              <button
-                onClick={() => setPadAutoTransition(!padAutoTransition)}
-                role="switch"
-                aria-checked={padAutoTransition}
-                aria-label="Transition automatique du pad"
-                className={`relative inline-flex h-4 w-7 items-center rounded-sm transition-colors ${FOCUS_RING} ${padAutoTransition ? 'bg-[#10b981]' : 'bg-[#3a3a3a]'}`}
-              >
-                <span className={`inline-block h-2.5 w-2.5 transform rounded-sm bg-white transition-transform ${padAutoTransition ? 'translate-x-3.5' : 'translate-x-0.5'}`} />
-              </button>
+            <span className="text-[#9ca3af] text-[10px] font-medium uppercase tracking-wide block mb-1">Tenue</span>
+            <div className="flex flex-col gap-1">
+              <Bascule
+                label="AUTO"
+                aria="Transition automatique du pad"
+                value={padAutoTransition}
+                onChange={setPadAutoTransition}
+              />
+              <Bascule
+                label="CONT"
+                aria="Pad continu"
+                value={padContinuous}
+                onChange={(v) => void updateSetting('pad_continuous', v)}
+              />
             </div>
           </div>
         </div>

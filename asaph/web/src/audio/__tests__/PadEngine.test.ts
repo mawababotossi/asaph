@@ -11,19 +11,46 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { PadEngine } from '../PadEngine'
+import { resetPadBuffers } from '../padBuffers'
 import * as Tone from '../../test/mocks/tone'
 import { toneRegistry } from '../../test/mocks/tone'
 
-/** Les huit nœuds d'un graphe de pad complet, fichier compris. */
-const TYPES = ['PolySynth', 'Filter', 'Chorus', 'FeedbackDelay', 'Reverb', 'LFO', 'Volume', 'Player']
+/** Tous les types de nœuds d'un graphe de pad complet, fichier compris. */
+const TYPES = [
+  'PolySynth',
+  'Filter',
+  'Chorus',
+  'FeedbackDelay',
+  'Reverb',
+  'LFO',
+  'Volume',
+  'Gain',
+  'GrainPlayer',
+]
 
 const vivants = () => TYPES.reduce((total, type) => total + toneRegistry().alive(type), 0)
+
+/**
+ * Laisse se dérouler la chaîne de promesses qui mène du buffer chargé au
+ * démarrage des couches. Elle traverse le cache, le pad granulaire puis le
+ * moteur : compter les tours à la main serait compter les détails d'une
+ * implémentation qui n'a pas à être figée par un test.
+ */
+const rendreLaMain = async (): Promise<void> => {
+  for (let tour = 0; tour < 12; tour += 1) await Promise.resolve()
+}
 
 let pad: PadEngine
 
 beforeEach(() => {
   Tone.resetToneMock()
-  pad = new PadEngine()
+  // Le cache des pads décodés survit aux graphes : sans ce nettoyage, un pad
+  // chargé par un test précédent rendrait le suivant instantané, et les tests
+  // du chargement en vol n'auraient plus rien à observer.
+  resetPadBuffers()
+  // Point d'entrée des grains figé : sans quoi les assertions sur `start()`
+  // dépendraient de Math.random().
+  pad = new PadEngine({ random: () => 0.5 })
 })
 
 describe('cycle de vie', () => {
@@ -138,20 +165,58 @@ describe('fichier de pad', () => {
       pad.build(-6)
       pad.attachFile('/api/settings/pad-files/x/audio')
 
-      const lecteur = toneRegistry().instances('Player')[0]
-      const demarrage = pad.startFile(3)
+      const couches = toneRegistry().instances<Tone.GrainPlayer>('GrainPlayer')
+      const demarrage = pad.startFile()
 
       await Promise.resolve()
-      expect(lecteur.startCalls).toHaveLength(0)
+      expect(couches.every((c) => c.startCalls.length === 0)).toBe(true)
       // Le point du test : aucune horloge n'a été armée pour guetter le chargement.
       expect(vi.getTimerCount()).toBe(0)
 
       Tone.flushToneLoads()
       await demarrage
-      expect(lecteur.startCalls).toEqual([[0, 3]])
+      // Chaque couche entre au point tiré par `random` — ici 0.5, soit la
+      // moitié du fichier — et non à un offset fixe.
+      const attendu = 0.5 * Tone.MOCK_STEM_DURATION
+      expect(couches.map((c) => c.startCalls)).toEqual(couches.map(() => [[0, attendu]]))
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('superpose plusieurs couches à des vitesses distinctes', () => {
+    pad.build(-6)
+    pad.attachFile('/api/settings/pad-files/x/audio')
+
+    const vitesses = toneRegistry().instances<Tone.GrainPlayer>('GrainPlayer').map((c) => c.playbackRate)
+
+    expect(vitesses.length).toBeGreaterThan(1)
+    // C'est l'absence de rapport simple entre ces vitesses qui empêche les
+    // couches de se resynchroniser, donc la boucle de se répéter.
+    expect(new Set(vitesses).size).toBe(vitesses.length)
+  })
+
+  it('transpose toutes les couches d’un coup', () => {
+    pad.build(-6)
+    pad.attachFile('/api/settings/pad-files/x/audio', 'warm', 0)
+
+    pad.transposeFile(2)
+
+    const couches = toneRegistry().instances<Tone.GrainPlayer>('GrainPlayer')
+    expect(couches.map((c) => c.detune)).toEqual(couches.map(() => 200))
+  })
+
+  it('remplacer le fichier libère le précédent', () => {
+    pad.build(-6)
+    pad.attachFile('/api/settings/pad-files/ancien/audio')
+    pad.attachFile('/api/settings/pad-files/nouveau/audio')
+
+    const anciennes = toneRegistry()
+      .instances<Tone.GrainPlayer>('GrainPlayer')
+      .filter((c) => c.url?.includes('ancien'))
+
+    expect(anciennes.length).toBeGreaterThan(0)
+    expect(anciennes.every((c) => c.disposed)).toBe(true)
   })
 
   it('ne démarre pas un fichier remplacé pendant son chargement', async () => {
@@ -159,14 +224,14 @@ describe('fichier de pad', () => {
     pad.build(-6)
     pad.attachFile('/api/settings/pad-files/ancien/audio')
 
-    const ancien = toneRegistry().instances('Player')[0]
+    const anciennes = toneRegistry().instances<Tone.GrainPlayer>('GrainPlayer')
     const demarrage = pad.startFile()
 
     pad.attachFile('/api/settings/pad-files/nouveau/audio')
     Tone.flushToneLoads()
     await demarrage
 
-    expect(ancien.startCalls).toHaveLength(0)
+    expect(anciennes.every((c) => c.startCalls.length === 0)).toBe(true)
   })
 
   it('startFile() sans fichier ne lève pas', async () => {
@@ -184,22 +249,76 @@ describe('fondu enchaîné', () => {
     Tone.flushToneLoads()
     await pret
 
+    const anciennes = toneRegistry().instances<Tone.GrainPlayer>('GrainPlayer')
+
+    // Horloge simulée en place **avant** l'enchaînement : c'est lui qui arme la
+    // minuterie d'extinction, et une minuterie armée avant le gel de l'horloge
+    // ne se déclencherait jamais.
     vi.useFakeTimers()
     try {
-      const ancien = toneRegistry().instances('Player')[0]
       pad.crossfadeTo('/api/settings/pad-files/nouveau/audio', -6, 3)
 
       // L'ancien s'éteint sur une sortie dédiée, pas sur la sortie principale.
       expect(toneRegistry().created('Volume')).toBe(2)
-      expect(ancien.disposed).toBe(false)
+      expect(anciennes.some((c) => c.disposed)).toBe(false)
+
+      Tone.flushToneLoads()
+      await rendreLaMain()
 
       vi.advanceTimersByTime(3200)
-      expect(ancien.disposed).toBe(true)
-      expect(ancien.stopCalls).toBeGreaterThanOrEqual(1)
+      expect(anciennes.every((c) => c.disposed)).toBe(true)
+      expect(anciennes.every((c) => c.stopCalls >= 1)).toBe(true)
       expect(vi.getTimerCount()).toBe(0)
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('ne coupe pas l’ancien tant que le nouveau n’a pas de son', async () => {
+    // Le cas qui laissait un trou : l'ancien pad s'éteignait dès l'appel, sur
+    // sa durée de fondu, pendant que le nouveau décodait encore ses quinze
+    // minutes de MP3. Trois secondes plus tard il ne restait rien — et c'est
+    // précisément l'instant où le pad est censé couvrir le changement de chant.
+    Tone.setToneLoadMode('manual')
+    pad.build(-6)
+    pad.attachFile('/api/settings/pad-files/ancien/audio')
+    const pret = pad.startFile()
+    Tone.flushToneLoads()
+    await pret
+
+    const anciennes = toneRegistry().instances<Tone.GrainPlayer>('GrainPlayer')
+    const sorties = () => toneRegistry().instances('Volume')
+
+    vi.useFakeTimers()
+    try {
+      pad.crossfadeTo('/api/settings/pad-files/nouveau/audio', -6, 3)
+      vi.advanceTimersByTime(10_000)
+
+      // Le nouveau fichier n'est jamais arrivé : l'ancien tient toujours, et
+      // aucune rampe d'extinction n'a été demandée.
+      expect(anciennes.every((c) => c.disposed)).toBe(false)
+      expect(sorties().every((v) => v.volume.rampCalls.length === 0)).toBe(true)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('un fichier déjà décodé entre sans que l’ancien attende', async () => {
+    // Deuxième passage sur le même pad : plus de téléchargement, plus de
+    // décodage, donc plus de délai avant que le fondu ne commence.
+    pad.build(-6)
+    pad.attachFile('/api/settings/pad-files/a/audio')
+    await pad.startFile()
+
+    pad.crossfadeTo('/api/settings/pad-files/b/audio', -6, 3)
+    await pad.startFile()
+
+    const avant = Tone.toneDownloads()
+    pad.crossfadeTo('/api/settings/pad-files/a/audio', -6, 3)
+    await pad.startFile()
+
+    expect(Tone.toneDownloads()).toBe(avant)
+    expect(pad.isFileAudible).toBe(true)
   })
 
   it('un dispose() pendant le fondu emporte aussi les nœuds en cours d’extinction', async () => {
