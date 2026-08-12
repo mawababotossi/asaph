@@ -11,7 +11,9 @@ Toute nouvelle fonction de ce module suit la même règle.
 
 from __future__ import annotations
 
+import itertools
 import logging
+from collections.abc import Sequence
 from pathlib import Path
 
 log = logging.getLogger(__name__)
@@ -413,6 +415,241 @@ def _detect_downbeat_phase(force, beat_frames) -> tuple[int, int]:
                 meilleur = (metrique, phase, score)
 
     return meilleur[0], meilleur[1]
+
+
+def detect_chords(stem_paths: Sequence[Path], beats: Sequence[float]) -> dict:
+    """Détecte une grille d'accords majeur/mineur sur la somme des stems donnés.
+
+    **Exploration (Lot D, `docs/transcription.md`) — pas encore branché au
+    pipeline d'import.** Prototype testable isolément, pensé pour servir de
+    filet de sécurité à la basse sur les stems inexploitables (voir
+    `bass_notes_from_chords` dans `transcriber.py`), pas seulement pour
+    l'affichage prévu par le Lot D d'origine.
+
+    `stem_paths` : typiquement `piano + guitar + other + bass`, sommés avant
+    l'analyse — un accord se lit sur l'harmonie complète, pas sur un seul
+    stem. `beats` : la grille rythmique (`detect_beatgrid`), au moins deux
+    temps ; le chroma s'agrège **entre deux temps**, jamais par trames fixes,
+    parce qu'un accord change sur un temps et presque jamais entre deux.
+
+    Corrélation contre les 24 gabarits majeur/mineur de Krumhansl-Kessler déjà
+    utilisés par `_detect_key` (même profils, mêmes noms de note), puis
+    lissage par `librosa.sequence.viterbi_discriminative` avec un fort biais
+    d'auto-transition — sans lui, les accords papillonnent d'un temps à
+    l'autre.
+
+    Retourne `{"chords": [[début, fin, label], ...]}`, intervalles fusionnés
+    quand deux temps consécutifs portent le même accord. `label` vaut par
+    exemple `"C"` ou `"Am"`. Ne lève jamais.
+
+    Rend un accord partout où la grille passe, y compris là où le groupe s'est
+    tu : le chroma est normalisé par trame et ne dit rien du niveau sonore.
+    C'est à l'appelant de décider où ces accords doivent s'entendre — voir
+    `detect_stem_activity`, que le filet de sécurité utilise pour ne pas jouer
+    de basse là où le bassiste n'en jouait pas.
+
+    Honnêteté, comme le reste de ce module : viser 70-80% de justesse
+    majeur/mineur est l'état de l'art d'une approche sans réseau dédié,
+    insuffisant pour être cru aveuglément — voir `docs/transcription.md`.
+    """
+    from .core import engine
+
+    if engine.should_delegate():
+        return engine.call(
+            "detect_chords",
+            {"stem_paths": [str(p) for p in stem_paths], "beats": list(beats)},
+        )
+
+    import librosa
+    import numpy as np
+
+    vide: dict = {"chords": []}
+
+    if len(beats) < 2:
+        log.info("Grille trop courte pour détecter des accords (%d temps)", len(beats))
+        return vide
+
+    try:
+        y_sum = None
+        for chemin in stem_paths:
+            y, sr = librosa.load(str(chemin), sr=22050, mono=True)
+            if y_sum is None:
+                y_sum = y
+            else:
+                longueur = min(len(y_sum), len(y))
+                y_sum = y_sum[:longueur] + y[:longueur]
+
+        if y_sum is None or y_sum.size == 0:
+            return vide
+
+        chroma = librosa.feature.chroma_cens(y=y_sum, sr=sr)
+        temps_trames = librosa.frames_to_time(np.arange(chroma.shape[1]), sr=sr)
+
+        # Un vecteur chroma moyen par intervalle entre deux temps.
+        vecteurs = []
+        for debut, fin in itertools.pairwise(beats):
+            masque = (temps_trames >= debut) & (temps_trames < fin)
+            if masque.any():
+                vecteurs.append(chroma[:, masque].mean(axis=1))
+            else:
+                trame = int(np.argmin(np.abs(temps_trames - debut)))
+                vecteurs.append(chroma[:, trame])
+
+        gabarits = _gabarits_accords(np)
+        probabilites = _probabilites_accords(np.stack(vecteurs, axis=1), gabarits, np)
+
+        transition = _transition_forte_auto(len(gabarits), np)
+        etats = librosa.sequence.viterbi_discriminative(probabilites, transition)
+
+        labels = [_LABELS_ACCORDS[e] for e in etats]
+        chords = _fusionner_intervalles(labels, list(beats))
+
+        log.info("Accords : %d intervalles détectés", len(chords))
+        return {"chords": chords}
+
+    except Exception:
+        log.exception("Détection des accords impossible")
+        return vide
+
+
+#: Noms des 24 gabarits, dans l'ordre où `_gabarits_accords` les construit :
+#: douze majeurs (C..B) puis douze mineurs (Cm..Bm).
+_LABELS_ACCORDS = [n for n in _NOTE_NAMES] + [f"{n}m" for n in _NOTE_NAMES]
+
+#: Sous combien de décibels, rapporté au 90ᵉ centile du stem lui-même, un
+#: intervalle compte comme muet. Mesuré sur deux chants réels : les intervalles
+#: où le bassiste joue tiennent entre 0 et -10 dB, ceux où il se tait tombent
+#: entre -33 et -77 dB. Le fossé fait quarante décibels de large, ce qui est
+#: exactement pourquoi ce seuil-ci peut se poser alors que celui de la
+#: détection automatique (voir `forcer_filet_accords`) ne le pouvait pas :
+#: -20 dB est au milieu du vide, pas au bord d'une frontière.
+_SILENCE_STEM_DB = -20.0
+
+
+def detect_stem_activity(stem_path: Path, beats: Sequence[float]) -> dict:
+    """Les intervalles où ce stem joue vraiment, mesurés sur son propre niveau.
+
+    Retourne `{"active": [[début, fin], ...]}`, intervalles contigus fusionnés,
+    bornés par les temps de `beats`. Ne lève jamais : un stem illisible rend
+    une liste vide, ce que l'appelant doit lire comme « on ne sait pas », pas
+    comme « il ne joue nulle part » — d'où le contrat de
+    `bass_notes_from_chords`, qui ne filtre rien quand on ne lui donne rien.
+
+    Sert au filet de sécurité de la basse : `detect_chords` rend un accord sur
+    toute la longueur du chant, y compris l'intro où seuls le piano et la voix
+    sonnent, et jouer la fondamentale là où le bassiste ne jouait pas
+    s'entend immédiatement. Le stem de basse répond à cette question-là mieux
+    qu'aucun indicateur dérivé : mesuré sur *Way Maker* et *Holy Forever*, ses
+    intervalles joués et ses silences sont séparés par quarante décibels.
+
+    Le seuil est relatif au stem lui-même (`_SILENCE_STEM_DB` sous son 90ᵉ
+    centile), jamais absolu : un chant capté doucement ne doit pas passer pour
+    muet d'un bout à l'autre.
+    """
+    from .core import engine
+
+    if engine.should_delegate():
+        return engine.call(
+            "detect_stem_activity",
+            {"stem_path": str(stem_path), "beats": list(beats)},
+        )
+
+    import librosa
+    import numpy as np
+
+    vide: dict = {"active": []}
+
+    if len(beats) < 2:
+        return vide
+
+    try:
+        y, sr = librosa.load(str(stem_path), sr=22050, mono=True)
+        if y.size == 0:
+            return vide
+
+        niveaux = []
+        for debut, fin in itertools.pairwise(beats):
+            segment = y[int(debut * sr):int(fin * sr)]
+            niveaux.append(float(np.sqrt(np.mean(segment ** 2))) if segment.size else 0.0)
+
+        etalon = max(float(np.percentile(niveaux, 90)), 1e-12)
+        plancher = etalon * 10 ** (_SILENCE_STEM_DB / 20)
+        joue = [niveau >= plancher for niveau in niveaux]
+
+        active: list[list[float]] = []
+        for i, actif in enumerate(joue):
+            if not actif:
+                continue
+            if active and active[-1][1] == beats[i]:
+                active[-1][1] = beats[i + 1]
+            else:
+                active.append([beats[i], beats[i + 1]])
+
+        arrondis = [[round(d, 4), round(f, 4)] for d, f in active]
+        log.info(
+            "%s : %d intervalles joués sur %d",
+            stem_path.name, len(arrondis), len(joue),
+        )
+        return {"active": arrondis}
+
+    except Exception:
+        log.exception("Mesure d'activité impossible pour %s", stem_path)
+        return vide
+
+
+def _gabarits_accords(np):
+    """Les 24 rotations majeur/mineur du profil de Krumhansl-Kessler, en
+    lignes — même profils que `_detect_key`, pour ne pas juger la tonalité et
+    les accords sur deux échelles différentes."""
+    major = np.array(_MAJOR_PROFILE)
+    minor = np.array(_MINOR_PROFILE)
+    return np.stack(
+        [np.roll(major, i) for i in range(12)] + [np.roll(minor, i) for i in range(12)]
+    )
+
+
+def _probabilites_accords(chroma_vecteurs, gabarits, np):
+    """Corrélation gabarit×trame normalisée en pseudo-probabilités par colonne
+    (softmax), format qu'exige `viterbi_discriminative` : chaque colonne doit
+    sommer à 1 sur les états."""
+    normes = chroma_vecteurs / (np.linalg.norm(chroma_vecteurs, axis=0, keepdims=True) + 1e-8)
+    gabarits_normes = gabarits / (np.linalg.norm(gabarits, axis=1, keepdims=True) + 1e-8)
+    correlation = gabarits_normes @ normes  # (24, n_intervalles)
+
+    # Facteur 40, choisi empiriquement sur un motif de synthèse de deux
+    # accords tenus (C puis G, C puis Am) : à 8, les probabilités restent trop
+    # plates (le meilleur gabarit ne l'emporte que d'un facteur ~1,4 sur le
+    # suivant) pour franchir le biais d'auto-transition de
+    # `_transition_forte_auto`, et le motif entier ressort sur un seul accord.
+    # À 40, les deux accords sont retrouvés. Non re-testé sur un chant réel.
+    exp = np.exp((correlation - correlation.max(axis=0, keepdims=True)) * 40)
+    return exp / exp.sum(axis=0, keepdims=True)
+
+
+def _transition_forte_auto(n_etats: int, np):
+    """Matrice de transition à fort biais d'auto-transition : un accord qui
+    reste en place est bien plus probable qu'un changement, à chaque temps."""
+    hors_diagonale = 0.02 / (n_etats - 1)
+    transition = np.full((n_etats, n_etats), hors_diagonale)
+    np.fill_diagonal(transition, 0.98)
+    return transition
+
+
+def _fusionner_intervalles(labels: list[str], beats: list[float]) -> list[list]:
+    """Fusionne les temps consécutifs qui portent le même accord en un seul
+    intervalle `[début, fin, label]`."""
+    if not labels:
+        return []
+    intervalles = []
+    debut = beats[0]
+    courant = labels[0]
+    for i in range(1, len(labels)):
+        if labels[i] != courant:
+            intervalles.append([round(debut, 4), round(beats[i], 4), courant])
+            debut = beats[i]
+            courant = labels[i]
+    intervalles.append([round(debut, 4), round(beats[-1], 4), courant])
+    return intervalles
 
 
 def analyze(wav_path: Path) -> dict:
