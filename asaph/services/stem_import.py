@@ -30,16 +30,23 @@ import zipfile
 from collections.abc import Callable
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from typing import Any
 
 from ..config import get_settings
+from ..core import sidecar
 from ..core.errors import InvalidFileError, SeparationCancelled
 from ..core.file_validator import ALLOWED_AUDIO_EXTENSIONS
 from ..core.stem_mapping import FALLBACK_STEM, group
 from ..db.connection import get_db
-from ..models import BeatGrid, SongSection, SongStatus
+from ..models import BeatGrid, SongSection, SongStatus, TranscriptionKind
 from ..repositories.song_repo import SongRepository
 from .song_service import compact_stems, read_flag, update_job_progress
 from .transcode import ORIGINAL_WAV, mix_to_wav, probe_duration
+from .transcription_service import (
+    poser_transcription,
+    transcrire_basse,
+    transcrire_batterie,
+)
 
 log = logging.getLogger(__name__)
 
@@ -85,7 +92,7 @@ async def process_stem_import(
 
             # -- Extraction et regroupement --
             ecarter = drop_extras
-            stems = await loop.run_in_executor(
+            stems, carnet = await loop.run_in_executor(
                 None,
                 lambda: _deployer(archive_path, output_dir, drop_extras=ecarter),
             )
@@ -96,10 +103,40 @@ async def process_stem_import(
             # -- Métadonnées --
             await song_repo.update_status(song_id, SongStatus.analyzing)
             metadata = await loop.run_in_executor(
-                None, lambda: _mesurer(output_dir, stems)
+                None, lambda: _mesurer(output_dir, stems, carnet=carnet)
             )
             _verifier(should_stop)
             await update_job_progress(job_id, 0.7)
+
+            # -- Transcriptions --
+            # Avant `compact_stems`, qui purge les WAV : la transcription veut
+            # la source sans perte. Une grille absente — `librosa` manquant, ou
+            # détection en échec — coûte seulement le score de confiance.
+            grille = metadata["beatgrid"]
+            temps = grille.beats if grille else ()
+            downbeats = grille.downbeats if grille else ()
+            fournies = carnet.get("transcriptions", {}) if carnet else {}
+
+            # Nature par nature : un carnet qui ne porte que la batterie laisse
+            # la basse se calculer ici, si le poste en a les moyens.
+            if TranscriptionKind.drums in fournies:
+                await poser_transcription(
+                    song_id, TranscriptionKind.drums, **fournies[TranscriptionKind.drums]
+                )
+            else:
+                await transcrire_batterie(song_id, output_dir, temps)
+            _verifier(should_stop)
+
+            if TranscriptionKind.bass in fournies:
+                await poser_transcription(
+                    song_id, TranscriptionKind.bass, **fournies[TranscriptionKind.bass]
+                )
+            else:
+                await transcrire_basse(
+                    song_id, output_dir, temps,
+                    downbeats=downbeats, duration=metadata["duration"],
+                )
+            _verifier(should_stop)
 
             # -- Compression et allègement --
             keep_wav = await read_flag(db, "keep_source_wav", default=False)
@@ -144,16 +181,18 @@ def _verifier(should_stop: Callable[[], bool] | None) -> None:
 
 def _deployer(
     archive_path: Path, output_dir: Path, *, drop_extras: bool
-) -> list[str]:
+) -> tuple[list[str], dict[str, Any] | None]:
     """Extrait l'archive, regroupe les pistes, écrit un WAV par bac.
 
-    Rend la liste des bacs effectivement produits, dans l'ordre canonique.
+    Rend les bacs effectivement produits — dans l'ordre canonique — et le
+    carnet joint à l'archive s'il y en a un d'exploitable (`core.sidecar`).
 
     Raises:
         InvalidFileError: archive illisible, vide, ou sans piste audio.
     """
     try:
         with zipfile.ZipFile(archive_path) as zf:
+            carnet = _lire_carnet(zf)
             entrees = _entrees_audio(zf)
             if not entrees:
                 raise InvalidFileError(
@@ -195,7 +234,39 @@ def _deployer(
     except zipfile.BadZipFile as exc:
         raise InvalidFileError("Archive ZIP illisible ou corrompue") from exc
 
-    return produits
+    return produits, carnet
+
+
+#: Plafond de lecture du carnet. Une grille de six minutes avec ses frappes et
+#: ses notes pèse quelques centaines de kilooctets ; au-delà de ce seuil, ce
+#: n'est plus un carnet mais une charge, et on préfère recalculer.
+MAX_CARNET_BYTES = 8 * 1024 * 1024
+
+
+def _lire_carnet(zf: zipfile.ZipFile) -> dict[str, Any] | None:
+    """Rend le carnet de l'archive, ou `None` s'il est absent ou inutilisable.
+
+    Cherché sur le nom de base : le notebook le pose à la racine, un pack
+    réemballé à la main peut le laisser à côté des pistes.
+    """
+    for info in zf.infolist():
+        if info.is_dir() or Path(info.filename).name != sidecar.FICHIER:
+            continue
+        if info.file_size > MAX_CARNET_BYTES:
+            log.warning(
+                "Carnet %s ignoré : %.1f Mo, au-delà du plafond de %d Mo",
+                info.filename, info.file_size / 1e6, MAX_CARNET_BYTES // 1_000_000,
+            )
+            return None
+        with zf.open(info) as flux:
+            carnet = sidecar.lire(flux.read(MAX_CARNET_BYTES))
+        if carnet is not None:
+            log.info(
+                "Carnet trouvé dans l'archive : %d transcription(s) fournie(s)",
+                len(carnet["transcriptions"]),
+            )
+        return carnet
+    return None
 
 
 def _signaler_si_peu_reconnu(bacs: dict[str, list[str]]) -> None:
@@ -280,14 +351,21 @@ def _extraire(
 
 # --- Métadonnées ---------------------------------------------------------------
 
-def _mesurer(song_dir: Path, stems: list[str]) -> dict:
-    """Durée toujours, analyse fine si `librosa` est là.
+def _mesurer(
+    song_dir: Path, stems: list[str], *, carnet: dict[str, Any] | None = None
+) -> dict:
+    """Durée toujours, analyse fine si le carnet la porte ou si `librosa` est là.
 
     L'analyse est facultative par nécessité : elle vit dans `audio_analyzer`,
     qui tire `librosa` et `torch` via l'extra `[separation]`. Or le poste qui a
     le plus besoin de cet import est justement celui qui n'a pas installé cet
     extra. On rend donc ce qu'on peut, et le chant reste jouable : le BPM et la
     tonalité sont des conforts, la durée ne l'est pas.
+
+    Un carnet joint à l'archive (`core.sidecar`) lève cette réserve : il porte
+    l'analyse faite sur la machine qui a séparé. La durée reste malgré tout
+    mesurée ici — `probe_duration` la donne pour rien, et c'est la seule valeur
+    dont dépend la jouabilité du chant.
     """
     vide: dict = {
         "duration": 0.0, "bpm": None, "key": None,
@@ -296,6 +374,11 @@ def _mesurer(song_dir: Path, stems: list[str]) -> dict:
 
     premier = song_dir / f"{stems[0]}.wav"
     vide["duration"] = probe_duration(premier)
+
+    analyse = (carnet or {}).get("analyse")
+    if analyse:
+        log.info("Analyse reprise du carnet, pas de détection locale")
+        return {**vide, **analyse, "duration": vide["duration"]}
 
     try:
         from ..audio_analyzer import analyze, detect_beatgrid, detect_sections

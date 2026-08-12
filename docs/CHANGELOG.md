@@ -1,5 +1,49 @@
 # Changelog - Asaph
 
+## [non publié] — Séparer ailleurs, importer complet
+
+Séparer un chant demandait dix minutes et plusieurs gigaoctets à une machine
+modeste. Ce lot permet de faire ce travail sur un GPU Colab — gratuit — et de
+rapporter le résultat dans Asaph sans rien perdre en route.
+
+### ✨ Ajouté
+- **Un notebook Colab** (`notebooks/Asaph_Separation_Colab.ipynb`) qui rejoue le
+  pipeline exact d'Asaph — BS-RoFormer pour la voix, HTDemucs 6 stems sur
+  l'instrumental — et produit une archive importable telle quelle. Une à deux
+  minutes sur un T4, contre une dizaine sur un portable sans GPU.
+- **Le carnet `asaph.json`**, glissé dans l'archive à côté des pistes. Le
+  notebook y range le tempo, la tonalité, les sections, la grille rythmique et
+  les transcriptions de batterie et de basse ; l'import les lit au lieu de les
+  recalculer. C'est ce qui permet à un poste **sans** l'extra `[separation]`
+  d'obtenir un chant complet et pas seulement six pistes muettes — avant, il
+  n'avait ni BPM, ni grille, ni rien à rejouer, et l'absence était silencieuse.
+- **Calculer là-bas est meilleur, pas seulement plus rapide.** La transcription
+  veut la sortie directe du séparateur : le Lot C a mesuré qu'un Opus
+  128 kbit/s détruit 15,5 % des notes de basse et en invente 181 autres. Le
+  notebook transcrit sur le WAV, avant tout emballage — exactement là où il
+  faut être. L'archive voyage ensuite en FLAC, sans perte.
+
+### 🛡️ Garanties
+- **La durée n'est jamais reprise du carnet.** C'est la seule mesure dont dépend
+  la jouabilité d'un chant ; elle se relit par ffprobe sur les fichiers qu'on
+  vient d'écrire, jamais sur la parole d'un tiers.
+- **Une correction manuelle gagne toujours.** Un carnet ne peut pas écraser une
+  transcription corrigée à la main : il vient d'ailleurs et ne sait rien des
+  heures passées dans l'éditeur.
+- **Un carnet illisible ne coûte pas l'import.** JSON cassé, version inconnue —
+  y compris plus récente —, grille absurde : on garde ce qui se valide, on jette
+  le reste, et l'import recalcule ce qu'il peut. Les pistes sont là, c'est elles
+  qu'on est venu chercher.
+- **Le carnet ne devient jamais un stem.** Il n'a pas d'extension audio et ne
+  peut pas se faire classer comme une piste.
+
+### 📌 Ce qui reste
+Le notebook n'a pas encore tourné de bout en bout sur un chant réel : le carnet
+est testé des deux côtés, mais aucun test ne fait tourner Colab. L'écran
+d'import ne cite pas encore le notebook. Étude complète et options écartées —
+dont le tunnel vers Colab, contraire à ses conditions d'utilisation — dans
+`docs/research/colab.md`.
+
 ## [non publié] — La batterie qui sonne
 
 Le lot précédent convertissait le stem de batterie en frappes datées sans rien

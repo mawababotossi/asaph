@@ -12,6 +12,7 @@ Seul ffmpeg est requis, et il est déjà une dépendance de base.
 
 from __future__ import annotations
 
+import json
 import zipfile
 from collections.abc import Callable
 from pathlib import Path
@@ -292,6 +293,119 @@ def test_archive_entierement_de_guidage(
     """Click + guide seuls : il ne resterait rien à jouer une fois écartés."""
     importe = _poster(client, _archive(tmp_path, ["Click.wav", "Guide.wav"]))
     assert _traiter(client, separer, importe["job_id"])["status"] == "error"
+
+
+def test_le_carnet_dispense_le_poste_de_toute_detection(
+    client: TestClient,
+    tmp_path: Path,
+    asaph_home: Path,
+    separer: Callable[..., int],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Un pack séparé ailleurs arrive analysé et transcrit — sans `librosa` ici.
+
+    C'est la raison d'être du carnet (`core.sidecar`) : le poste qui a le plus
+    besoin de l'import de pack est celui qui n'a pas l'extra `[separation]`, et
+    qui obtenait donc un chant jouable mais aveugle. On coupe ici les deux voies
+    de calcul local pour que le test échoue si l'import se remet à détecter.
+    """
+    import asaph.services.stem_import as service
+
+    def _interdit(*args, **kwargs):
+        pytest.fail("le carnet devait dispenser de toute détection locale")
+
+    monkeypatch.setattr(service, "transcrire_batterie", _interdit)
+    monkeypatch.setattr(service, "transcrire_basse", _interdit)
+
+    carnet = {
+        "version": 1,
+        "analyse": {
+            "bpm": 68.0,
+            "key": "D",
+            "sections": [
+                {"id": "s1", "label": "Couplet", "start": 0.0, "end": 2.5},
+                {"id": "s2", "label": "Refrain", "start": 2.5, "end": 5.0},
+            ],
+            "beatgrid": {
+                "bpm": 68.0, "time_signature": 4,
+                "beats": [0.0, 0.88, 1.76], "downbeats": [0.0],
+            },
+        },
+        "transcriptions": {
+            "drums": {"data": {"hits": [[0.0, "kick", 1.0]]}, "confidence": 0.7},
+            "bass": {"data": {"notes": [[0.0, 0.5, 40, 0.9]]}, "confidence": None},
+        },
+    }
+
+    chemin = tmp_path / "avec-carnet.zip"
+    with zipfile.ZipFile(chemin, "w", zipfile.ZIP_DEFLATED) as zf:
+        for piste in _pistes(tmp_path, ["03 Kick In.wav", "07 Bass DI.wav"]):
+            zf.write(piste, piste.name)
+        zf.writestr("asaph.json", json.dumps(carnet))
+
+    importe = _poster(client, chemin, titre="Depuis Colab")
+    assert _traiter(client, separer, importe["job_id"])["status"] == "done"
+
+    chant = client.get(f"/api/songs/{importe['song_id']}").json()
+    assert chant["status"] == "ready"
+    assert chant["bpm"] == 68.0
+    assert chant["key"] == "D"
+    assert [s["label"] for s in chant["sections"]] == ["Couplet", "Refrain"]
+    assert chant["beatgrid"]["downbeats"] == [0.0]
+
+    # La durée reste mesurée ici, sur les fichiers qu'on vient d'écrire.
+    assert chant["duration"] == pytest.approx(5.0, abs=0.5)
+
+    for nature, attendu in (("drums", 1), ("bass", 1)):
+        transcription = client.get(
+            f"/api/songs/{importe['song_id']}/transcriptions/{nature}"
+        )
+        assert transcription.status_code == 200, transcription.text
+        charge = transcription.json()
+        assert charge["source"] == "auto"
+        assert len(charge["data"]["hits" if nature == "drums" else "notes"]) == attendu
+
+
+def test_un_carnet_illisible_ne_coute_pas_limport(
+    client: TestClient,
+    tmp_path: Path,
+    asaph_home: Path,
+    separer: Callable[..., int],
+) -> None:
+    """Les pistes sont là, c'est elles qu'on est venu chercher."""
+    chemin = tmp_path / "carnet-casse.zip"
+    with zipfile.ZipFile(chemin, "w", zipfile.ZIP_DEFLATED) as zf:
+        for piste in _pistes(tmp_path, ["03 Kick In.wav", "07 Bass DI.wav"]):
+            zf.write(piste, piste.name)
+        zf.writestr("asaph.json", "{ceci n'est pas du json")
+
+    importe = _poster(client, chemin)
+    assert _traiter(client, separer, importe["job_id"])["status"] == "done"
+
+    chant = client.get(f"/api/songs/{importe['song_id']}").json()
+    assert chant["status"] == "ready"
+    assert set(chant["stems"]) == {"drums", "bass"}
+
+
+def test_le_carnet_nentre_pas_dans_les_stems(
+    client: TestClient,
+    tmp_path: Path,
+    asaph_home: Path,
+    separer: Callable[..., int],
+) -> None:
+    """`asaph.json` n'a pas d'extension audio : il ne doit pas devenir un bac."""
+    chemin = tmp_path / "carnet.zip"
+    with zipfile.ZipFile(chemin, "w", zipfile.ZIP_DEFLATED) as zf:
+        for piste in _pistes(tmp_path, ["03 Kick In.wav"]):
+            zf.write(piste, piste.name)
+        zf.writestr("asaph.json", json.dumps({"version": 1, "analyse": {"bpm": 90.0}}))
+
+    importe = _poster(client, chemin)
+    assert _traiter(client, separer, importe["job_id"])["status"] == "done"
+
+    chant = client.get(f"/api/songs/{importe['song_id']}").json()
+    assert set(chant["stems"]) == {"drums"}
+    assert chant["bpm"] == 90.0
 
 
 def test_une_entree_qui_remonte_larborescence_nechappe_pas(
