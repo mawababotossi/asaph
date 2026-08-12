@@ -31,6 +31,12 @@ HEAVY_MODULES = [
     "scipy",
     "numpy",
     "soundfile",
+    # Basse via crepe_notes (extra optionnel `bass_crepe`, voir
+    # capabilities.CREPE_BASS_MODULES) — mêmes règles d'import paresseux.
+    "crepe",
+    "madmom",
+    "tensorflow",
+    "pretty_midi",
 ]
 
 _PROBE = """
@@ -60,7 +66,15 @@ def test_le_serveur_nimporte_pas_la_pile_ml():
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("module", ["asaph.stem_separator", "asaph.audio_analyzer"])
+@pytest.mark.parametrize(
+    "module",
+    [
+        "asaph.stem_separator",
+        "asaph.audio_analyzer",
+        "asaph.transcriber",
+        "asaph.transcriber_bass_crepe",
+    ],
+)
 def test_les_modules_moteur_sont_importables_a_vide(module: str):
     """Importer le moteur ne doit pas encore charger ses dépendances.
 

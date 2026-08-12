@@ -41,6 +41,20 @@ class JobKind(str, Enum):
     stem_import = "stem_import"
 
 
+class TranscriptionKind(str, Enum):
+    """Ce qu'une transcription décrit. Une par canal transcriptible.
+
+    `drums` et `bass` se rejouent avec nos propres sons ; `chords` et `melody`
+    ne sonnent pas — ils s'affichent, et servent à transposer, aligner les
+    paroles, exporter une grille.
+    """
+
+    drums = "drums"
+    bass = "bass"
+    chords = "chords"
+    melody = "melody"
+
+
 class JobStatus(str, Enum):
     queued = "queued"
     processing = "processing"
@@ -97,6 +111,59 @@ class BeatGrid(BaseModel):
     source: Literal["auto", "manual"] = "auto"
 
 
+class Transcription(BaseModel):
+    """Un stem converti en événements, prêt à être rejoué ou affiché.
+
+    `data` reste un dictionnaire libre parce que les quatre natures n'ont rien
+    en commun : une batterie porte des frappes, une grille porte des accords.
+    Le format de chacune est décrit dans `docs/transcription.md` et lu par un
+    seul module côté client — le typer ici n'ajouterait qu'une indirection.
+
+    Les instants sont en secondes depuis le début du chant, **dans le temps du
+    contenu** : à vitesse 1. Le client divise par le taux de lecture, comme
+    `BeatGrid.withRate` le fait déjà pour les temps. Un seul endroit fait cette
+    conversion, donc une seule horloge.
+
+    `confidence` vaut `None` quand elle n'est pas mesurable — sans grille
+    rythmique, on n'a rien à quoi comparer les instants détectés.
+    """
+
+    song_id: str
+    kind: TranscriptionKind
+    data: dict = Field(default_factory=dict)
+    confidence: float | None = None
+    #: `manual` protège une correction humaine d'une redétection automatique.
+    source: Literal["auto", "manual"] = "auto"
+    created_at: datetime = Field(default_factory=_now)
+
+
+class TranscriptionEdit(BaseModel):
+    """Ce qu'un client envoie pour corriger une transcription à la main.
+
+    Volontairement plus étroit que `Transcription` : ni `song_id` ni `kind` (déjà
+    dans l'URL), ni `source` (la route l'impose à `manual` — c'est le sens même
+    d'un PUT sur cette route), ni `created_at` (généré au dépôt).
+    """
+
+    data: dict
+    confidence: float | None = None
+
+
+class TranscriptionSummary(BaseModel):
+    """Ce qu'on sait d'une transcription sans en charger les données.
+
+    Exactement ce qu'il faut à l'interface pour décider d'offrir la bascule sur
+    une tranche de mixage, et pour dire en info-bulle à quel point s'y fier. La
+    confiance en fait partie : sans elle, l'inventaire obligerait à charger
+    trois mille frappes pour afficher un pourcentage, ce qui annulerait la
+    raison d'être de la table à part.
+    """
+
+    kind: TranscriptionKind
+    confidence: float | None = None
+    source: Literal["auto", "manual"] = "auto"
+
+
 class BandCue(BaseModel):
     id: str = Field(default_factory=_uuid)
     timestamp: float          # Position en secondes
@@ -104,6 +171,42 @@ class BandCue(BaseModel):
     message: str = ""
     countdown_seconds: int = 4
     visual_color: str = "#FF6B6B"
+
+
+class LyricLine(BaseModel):
+    """Une ligne chantée. Le reste est décoration."""
+
+    text: str = ""
+    #: Ligne d'accords ChordPro, conservée telle quelle à l'import. Rien ne
+    #: l'affiche encore ; la jeter rendrait l'import destructeur.
+    chords: str | None = None
+    #: Horodatage absolu en secondes, quand il vient d'un `.lrc`. Sert au
+    #: surlignage de la ligne courante, et son absence ne coûte que ça — la
+    #: navigation, elle, se fait par sections.
+    at: float | None = None
+
+
+class LyricBlock(BaseModel):
+    """Un bloc de texte, et les sections où on le chante.
+
+    Le sens de la relation est délibéré. Un bloc désigne ses sections plutôt
+    que l'inverse, parce qu'un refrain se chante à plusieurs endroits et ne
+    doit s'écrire qu'une fois — et parce qu'une redétection de sections doit
+    pouvoir casser le rattachement sans emporter le texte.
+    """
+
+    id: str = Field(default_factory=_uuid)
+    #: L'étiquette du texte — « Couplet 1 », « Refrain ». Distincte du libellé
+    #: de la section, que la détection automatique nomme souvent « Section C ».
+    label: str = ""
+    lines: list[LyricLine] = Field(default_factory=list)
+    #: Sections où ce bloc se chante. Vide = pas encore rattaché : le texte
+    #: existe et s'édite, il ne s'affiche simplement nulle part en scène.
+    section_ids: list[str] = Field(default_factory=list)
+    #: Vrai quand le rattachement vient d'un pari de l'import et non d'un choix.
+    #: L'éditeur le signale tant qu'on ne l'a pas confirmé : deviner l'ordre des
+    #: couplets marche souvent, et se tromper en silence serait pire que rien.
+    suppose: bool = False
 
 
 class Song(BaseModel):
@@ -118,6 +221,7 @@ class Song(BaseModel):
     fade_in: float = 0.0   # seconds, 0 = disabled
     fade_out: float = 0.0  # seconds, 0 = disabled
     cues: list[BandCue] = Field(default_factory=list)
+    lyrics: list[LyricBlock] = Field(default_factory=list)
     beatgrid: BeatGrid | None = None  # None = chant importé avant le Lot 5, ou détection échouée
     #: SHA-256 du fichier importé. Sert à ne pas séparer deux fois le même.
     source_hash: str | None = None
@@ -171,6 +275,46 @@ class PadFile(BaseModel):
 
 class SettingsUpdate(BaseModel):
     settings: dict[str, str]
+
+
+class KitLayer(BaseModel):
+    """Une nuance d'une pièce, dans le manifeste d'un kit installé localement.
+
+    Miroir de `KitLayer` côté client, à un détail près qui compte : ici c'est un
+    **nom de fichier**, pas une URL. Le manifeste décrit un contenu de
+    répertoire et ne sait rien de la façon dont il sera servi ; c'est la route
+    qui fabrique l'URL, et elle seule.
+    """
+
+    #: Note MIDI qui déclenche cette couche. Les couches d'une même pièce
+    #: doivent rester à une octave l'une de l'autre : le moteur transpose de
+    #: ±4,5 demi-tons avec la vitesse de lecture, et une frappe forte ne doit
+    #: jamais pouvoir basculer sur la nuance douce.
+    midi: int = Field(ge=0, le=127)
+    #: Vélocité à partir de laquelle jouer cette couche. La plus douce part à 1.
+    from_: int = Field(ge=1, le=127, alias="from")
+    file: str
+
+    model_config = {"populate_by_name": True}
+
+
+class LocalKit(BaseModel):
+    """Un kit de batterie installé dans les données de l'utilisateur.
+
+    `credit` est obligatoire et sans valeur par défaut. Ce n'est pas une
+    formalité : ces kits sont précisément ceux dont la provenance ne se lit pas
+    dans le dépôt, et l'interface affiche ce champ tel quel. Un kit prélevé sur
+    un enregistrement du commerce doit le dire.
+    """
+
+    id: str
+    name: str
+    credit: str
+    #: Pièces reconnues — les noms qu'emploie la transcription — avec leurs
+    #: couches, de la plus douce à la plus forte.
+    pieces: dict[str, list[KitLayer]]
+    #: Correction de niveau par pièce, en dB. Absente vaut zéro.
+    trim: dict[str, float] = Field(default_factory=dict)
 
 
 # ---------------------------------------------------------------------------

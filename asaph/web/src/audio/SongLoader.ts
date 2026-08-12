@@ -219,48 +219,64 @@ async function lireOuTelecharger(
   }
 }
 
-/** Le chargement Tone proprement dit : décodage des buffers dans un conteneur. */
-function creerPlayers(
+/**
+ * Le chargement Tone proprement dit : décodage des buffers dans un conteneur.
+ *
+ * Les stems sont décodés **un par un**. Confiés en bloc à `Tone.Players`, ils
+ * partaient en cinq `decodeAudioData` simultanés : sur une machine à quatre
+ * cœurs, cinq décodeurs saturent le processeur pendant tout le chargement, et
+ * ça s'entend — le pad qui joue par-dessus se met à hoqueter, l'interface
+ * décroche. En série, un seul décodeur travaille à la fois ; le chargement dure
+ * à peine plus longtemps, puisque c'est le disque qui commande, et la machine
+ * reste tenable.
+ *
+ * Ça n'économise pas de mémoire : les cinq buffers coexistent de toute façon à
+ * l'arrivée. C'est le pic de calcul qu'on écrête, pas le pic d'occupation.
+ *
+ * La progression y gagne au passage : elle avance à chaque stem décodé au lieu
+ * de sauter de 70 % à 100 % d'un coup.
+ */
+async function creerPlayers(
   urls: Record<string, string>,
   { signal, onProgress }: LoadStemsOptions,
   depuis = 0,
 ): Promise<Tone.Players> {
-  return new Promise<Tone.Players>((resolve, reject) => {
-    if (signal?.aborted) {
-      reject(new LoadAbortedError())
-      return
+  if (signal?.aborted) throw new LoadAbortedError()
+
+  // Le décodage ne rend pas la main avant d'avoir fini : la barre reste sur la
+  // part déjà acquise plutôt que de retomber à zéro.
+  if (depuis > 0) onProgress?.(depuis)
+
+  const noms = Object.keys(urls)
+  const buffers: Record<string, Tone.ToneAudioBuffer> = {}
+  const libererBuffers = () => {
+    for (const buffer of Object.values(buffers)) buffer.dispose()
+  }
+
+  try {
+    let faits = 0
+    for (const nom of noms) {
+      if (signal?.aborted) throw new LoadAbortedError()
+      buffers[nom] = await new Tone.ToneAudioBuffer().load(urls[nom])
+      faits += 1
+      onProgress?.(depuis + (1 - depuis) * (faits / noms.length))
     }
+    if (signal?.aborted) throw new LoadAbortedError()
+  } catch (erreur) {
+    libererBuffers()
+    throw erreur
+  }
 
-    let settled = false
-    // Le décodage ne rend pas la main avant d'avoir fini : la barre reste sur
-    // la part déjà acquise plutôt que de retomber à zéro.
-    if (depuis > 0) onProgress?.(depuis)
-
-    const players: Tone.Players = new Tone.Players({
-      urls,
-      onload: () => {
-        if (settled) return
-        settled = true
-        signal?.removeEventListener('abort', onAbort)
-        onProgress?.(1)
-        resolve(players)
-      },
-      onerror: (erreur: Error) => {
-        if (settled) return
-        settled = true
-        signal?.removeEventListener('abort', onAbort)
-        players.dispose()
-        reject(erreur)
-      },
-    })
-
-    function onAbort() {
-      if (settled) return
-      settled = true
-      players.dispose()
-      reject(new LoadAbortedError())
-    }
-
-    signal?.addEventListener('abort', onAbort, { once: true })
-  })
+  // `Tone.Players` recopie chaque enveloppe — `ToneAudioBuffers.add` fait un
+  // `new ToneAudioBuffer(buffer)`, qui partage le son décodé sans le dupliquer.
+  // Le conteneur devient donc seul détenteur, ce qui préserve la propriété qui
+  // compte ici : son `dispose()` libère déterministement les buffers.
+  //
+  // Son `onload`, en revanche, ne se déclenchera jamais — Tone ne rappelle pas
+  // pour un buffer déjà chargé. C'est sans importance : tout est là, donc le
+  // conteneur est prêt à l'instant où il naît.
+  const players = new Tone.Players({ urls: buffers })
+  libererBuffers()
+  return players
 }
+

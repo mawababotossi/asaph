@@ -209,6 +209,14 @@ function ecranCommande(
   bandeau.hidden = true
   bandeau.setAttribute('role', 'status')
 
+  // Les paroles de la section en cours. Zone de lecture seule, sans le moindre
+  // bouton : la télécommande garde ses quatre touches, elle n'en gagne pas une
+  // cinquième pour afficher ou masquer le texte. Quand il n'y en a pas, la zone
+  // disparaît et la page redevient celle d'avant le Lot 10.
+  const paroles = element('section', 'paroles')
+  paroles.hidden = true
+  paroles.setAttribute('aria-live', 'polite')
+
   const grille = element('main', 'grille')
   const touches = new Map<ActionTelecommande, HTMLButtonElement>()
   const minuteurs = new Map<ActionTelecommande, ReturnType<typeof setTimeout>>()
@@ -234,7 +242,7 @@ function ecranCommande(
   const latence = element('span', undefined, '')
   pied.append(gauche, latence)
 
-  vue.append(entete, bandeau, grille, pied)
+  vue.append(entete, bandeau, paroles, grille, pied)
   racine.append(vue)
 
   const mention = (bouton: HTMLButtonElement, texte: string) => {
@@ -248,6 +256,11 @@ function ecranCommande(
     montrerEtat: (etat) => {
       chant.textContent = etat.chant ?? '—'
       section.textContent = etat.section ?? ''
+
+      const lignes = etat.paroles ?? []
+      paroles.hidden = lignes.length === 0
+      paroles.replaceChildren(...lignes.map((ligne) => element('p', undefined, ligne)))
+
       for (const [action, champ] of Object.entries(BASCULES) as [
         ActionTelecommande,
         keyof EtatPublie,

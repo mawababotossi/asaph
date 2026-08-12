@@ -2,6 +2,7 @@ import type { StateCreator } from 'zustand'
 import type { AppSettings, PadFile, PadPack } from '../types'
 import type { RootStore } from './playerStore'
 import { api } from '../api/client'
+import { enregistrerKitsLocaux } from '../audio/kits'
 
 export const DEFAULT_SETTINGS: AppSettings = {
   // Pad & Fades
@@ -10,6 +11,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   pad_fade_in_speed: 2,
   pad_fade_out_speed: 4,
   pad_auto_transition: true,
+  pad_continuous: false,
   default_pad_preset: 'warm',
   default_pad_volume: 60,
   crossfade_duration: 3,
@@ -31,8 +33,30 @@ export const DEFAULT_SETTINGS: AppSettings = {
   // Pad source
   pad_source: 'synth',
 
+  // Kit de batterie rejouée. L'identifiant d'un kit embarqué de `audio/kits.ts`
+  // ou d'un kit installé localement ; un nom inconnu retombe sur le kit par
+  // défaut plutôt que de rendre la batterie muette — ce qui est aussi ce qui
+  // arrive quand la base voyage vers une machine où le kit local n'est pas
+  // installé.
+  drum_kit: 'muldjord',
+
+  // Basse échantillonnée. Même contrat que `drum_kit` : un nom inconnu retombe
+  // sur l'instrument par défaut plutôt que de rendre le canal muet.
+  bass_instrument: 'finger',
+
+  // Méthode de transcription de la basse. `crepe_notes` est expérimental,
+  // plus lourd à calculer, et exige un composant serveur optionnel — sans
+  // lui, l'import se replie silencieusement sur `pyin`. Voir le docstring de
+  // `transcrire_basse` (`asaph/services/transcription_service.py`).
+  bass_transcriber: 'pyin',
+
   // Navigation
   section_nav_mode: 'finish_first',
+
+  // Paroles. « amorces » par défaut : c'est le seul mode qui n'occupe aucune
+  // place propre à l'écran — il enrichit les pastilles au lieu de s'y ajouter.
+  lyrics_display: 'amorces',
+  lyrics_on_waveform: false,
 
   // Chargement
   preload_mode: 'auto',
@@ -122,9 +146,26 @@ export const createSettingsSlice: StateCreator<RootStore, [], [], SettingsSlice>
       console.error('Failed to load settings', e)
       set({ isSettingsLoaded: true })
     }
+    // Les kits installés localement, en même temps que les réglages : c'est
+    // `drum_kit` qui décidera lequel jouer, et il vient d'être lu. L'échec est
+    // silencieux par construction — sans kit local, les kits embarqués
+    // suffisent, et la batterie n'a aucune raison de manquer.
+    try {
+      const nombre = enregistrerKitsLocaux(await api.getKits())
+      if (nombre > 0) console.info(`${nombre} kit(s) de batterie installé(s)`)
+    } catch (e) {
+      console.warn('Inventaire des kits locaux indisponible', e)
+      enregistrerKitsLocaux([])
+    }
+
     // Also load pad files (needed for pad source to work correctly)
     const { fetchPadFiles } = get()
     await fetchPadFiles()
+
+    // Le premier décodage d'un pad coûte cinq secondes de calcul. Le payer ici,
+    // pendant que l'écran finit de s'afficher, c'est le seul moment où il ne
+    // s'entend pas : après, il tomberait toujours sur un clic.
+    get().warmPadFiles([get().currentSongKey])
   },
 
   updateSetting: async (key, value) => {
@@ -139,6 +180,10 @@ export const createSettingsSlice: StateCreator<RootStore, [], [], SettingsSlice>
     // l'ancien `disposePadAudio`, qui ne rendait pas la main proprement.
     if (key === 'pad_source') {
       const state = get()
+      // Le pack qu'on vient de choisir est décodé tout de suite, avant même
+      // qu'on ait touché au bouton du pad : c'est le seul moment de calme
+      // garanti avant le culte.
+      state.warmPadFiles([state.padKey ?? state.currentSongKey])
       if (state.padEnabled) {
         await state.stopPad()
         await state.startPad(0)

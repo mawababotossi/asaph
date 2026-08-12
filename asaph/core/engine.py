@@ -127,16 +127,21 @@ def engine_source(settings: Settings | None = None) -> str:
         return impose
 
     settings = settings or get_settings()
+    # `bass_crepe` (crepe_notes/madmom, voir capabilities.CREPE_BASS_MODULES)
+    # ne s'installe pas seul via cette commande — voir `install()`, qui fait
+    # tourner les étapes `--no-build-isolation` nécessaires avant celle-ci.
+    # C'est cet appel-là qui installe ensuite `crepe-notes[crepe]` lui-même.
+    extras = "separation,bass_crepe" if settings.bass_transcriber == "crepe_notes" else "separation"
 
     roues = sorted((settings.base_dir / "wheels").glob("asaph-*.whl"))
     if roues:
-        return f"{roues[-1]}[separation]"
+        return f"{roues[-1]}[{extras}]"
 
     racine = settings.base_dir.parent
     if (racine / "pyproject.toml").is_file():
-        return f"{racine}[separation]"
+        return f"{racine}[{extras}]"
 
-    return "asaph[separation]"
+    return f"asaph[{extras}]"
 
 
 # ---------------------------------------------------------------------------
@@ -183,6 +188,36 @@ async def install(settings: Settings | None = None) -> AsyncIterator[dict]:
     if python_moteur is None:
         yield {"error": "L'environnement a été créé mais ne contient pas d'interpréteur."}
         return
+
+    if settings.bass_transcriber == "crepe_notes":
+        # TODO(licence): installe `madmom` (CC BY-NC-SA) — voir
+        # capabilities.CREPE_BASS_MODULES et docs/transcription.md
+        # (~1114-1120, ~452-457). Séquence vérifiée à la main : `crepe` et
+        # `madmom` exigent chacun `--no-build-isolation`, qui n'a de sens que
+        # si `numpy`/`Cython` sont déjà là — d'où l'ordre strict ci-dessous,
+        # avant l'appel principal qui installera `crepe-notes[crepe]`.
+        etapes_bass_crepe = [
+            (
+                "Basse (crepe_notes) : préparation numpy/Cython",
+                ["numpy", "Cython", "setuptools<81", "wheel"],
+            ),
+            (
+                "Basse (crepe_notes) : installation de madmom",
+                ["--no-build-isolation", "git+https://github.com/CPJKU/madmom@main"],
+            ),
+            (
+                "Basse (crepe_notes) : installation de crepe",
+                ["--no-build-isolation", "crepe"],
+            ),
+        ]
+        for message, paquets in etapes_bass_crepe:
+            yield {"stage": "bass_crepe", "message": message}
+            code = await _stream_command(
+                [str(python_moteur), "-m", "pip", "install", *paquets], None
+            )
+            if code != 0:
+                yield {"error": f"{message} a échoué (code {code})."}
+                return
 
     source = engine_source(settings)
     yield {"stage": "download", "message": f"Installation de {source} (~2,5 Go)"}
@@ -384,7 +419,7 @@ def _emit(evenement: dict) -> None:
 
 def _run_child(tache: str, charge: dict) -> int:
     """Exécute une tâche localement et l'écrit sur la sortie standard."""
-    from .. import audio_analyzer, stem_separator
+    from .. import audio_analyzer, stem_separator, transcriber, transcriber_bass_crepe
 
     if not capabilities.has_inprocess_engine():
         _emit({
@@ -411,6 +446,26 @@ def _run_child(tache: str, charge: dict) -> int:
             resultat = audio_analyzer.detect_sections(Path(charge["wav_path"]))
         elif tache == "detect_beatgrid":
             resultat = audio_analyzer.detect_beatgrid(Path(charge["wav_path"]))
+        elif tache == "detect_chords":
+            resultat = audio_analyzer.detect_chords(
+                [Path(p) for p in charge["stem_paths"]], charge["beats"]
+            )
+        elif tache == "detect_stem_activity":
+            resultat = audio_analyzer.detect_stem_activity(
+                Path(charge["stem_path"]), charge["beats"]
+            )
+        elif tache == "transcribe_drums":
+            # Seules les frappes traversent le protocole. La confiance se
+            # calcule chez le parent, qui a la grille sous la main et n'a besoin
+            # de rien d'autre que de Python pour ça : inutile de faire voyager
+            # deux mille temps sur une ligne de commande.
+            resultat = transcriber.transcribe_drums(Path(charge["wav_path"]))
+        elif tache == "transcribe_bass":
+            resultat = transcriber.transcribe_bass(Path(charge["wav_path"]))
+        elif tache == "transcribe_bass_crepe":
+            resultat = transcriber_bass_crepe.transcribe_bass_crepe(
+                Path(charge["wav_path"])
+            )
         else:
             _emit({"error": f"Tâche inconnue : {tache}"})
             return 2

@@ -49,12 +49,43 @@ class JobNotFoundError(NotFoundError):
         self.job_id = job_id
 
 
+class TranscriptionNotFoundError(NotFoundError):
+    """Transcription absente pour ce chant.
+
+    Cas parfaitement normal : chant importé avant la transcription, analyse en
+    échec, ou stem absent. Le client doit y répondre en jouant le stem audio,
+    pas en affichant une erreur.
+    """
+
+    def __init__(self, song_id: str, kind: str) -> None:
+        super().__init__(
+            f"Aucune transcription '{kind}' pour le chant '{song_id}'"
+        )
+        self.song_id = song_id
+        self.kind = kind
+
+
 class PreviewNotFoundError(NotFoundError):
     """Preview introuvable."""
 
     def __init__(self, preview_id: str) -> None:
         super().__init__(f"Preview introuvable : {preview_id}")
         self.preview_id = preview_id
+
+
+class KitNotFoundError(NotFoundError):
+    """Kit installé localement introuvable, ou échantillon qu'il ne déclare pas.
+
+    Un manifeste illisible mène ici aussi : de l'extérieur, un kit qu'on ne sait
+    pas lire et un kit absent sont la même chose, et le client y répond de la
+    même façon — il joue un kit embarqué.
+    """
+
+    def __init__(self, kit_id: str, filename: str | None = None) -> None:
+        quoi = f"« {filename} » du kit" if filename else "Kit"
+        super().__init__(f"{quoi} local introuvable : {kit_id}")
+        self.kit_id = kit_id
+        self.filename = filename
 
 
 # --- Erreurs de traitement ---------------------------------------------------

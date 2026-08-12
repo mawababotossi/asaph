@@ -22,6 +22,8 @@ _MIGRATION_MODULES = [
     "asaph.db.migrations.v005_beatgrid",
     "asaph.db.migrations.v006_job_queue",
     "asaph.db.migrations.v007_job_kind",
+    "asaph.db.migrations.v008_lyrics",
+    "asaph.db.migrations.v009_transcriptions",
 ]
 
 

@@ -9,12 +9,16 @@ from typing import Literal
 
 import aiosqlite
 import anyio
-from fastapi import APIRouter, Depends, File, Form, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Response, UploadFile
 from pydantic import BaseModel, Field, field_validator
 
 from ..config import get_settings
 from ..core.capabilities import has_separation_engine
-from ..core.errors import SeparationEngineMissingError, ValidationError
+from ..core.errors import (
+    SeparationEngineMissingError,
+    TranscriptionNotFoundError,
+    ValidationError,
+)
 from ..core.file_validator import (
     ALLOWED_AUDIO_EXTENSIONS,
     validate_media_file,
@@ -27,12 +31,17 @@ from ..models import (
     CueType,
     JobKind,
     JobStatus,
+    LyricBlock,
     SeparationJob,
     Song,
     SongSection,
+    Transcription,
+    TranscriptionEdit,
+    TranscriptionKind,
 )
 from ..repositories.job_repo import JobRepository
 from ..repositories.song_repo import SongRepository
+from ..repositories.transcription_repo import TranscriptionRepository
 
 router = APIRouter(prefix="/api", tags=["songs"])
 
@@ -520,6 +529,168 @@ async def redetect_song_sections(
     return [s.model_dump() for s in sections]
 
 
+# --- Transcriptions -----------------------------------------------------------
+#
+# Pas de cache long ici, contrairement aux stems. Un stem est immuable une fois
+# écrit ; une transcription se redétecte et se corrige, et une correction qu'un
+# navigateur continue d'ignorer pendant un an serait pire que pas de correction
+# du tout.
+
+_TRANSCRIPTION_CACHE = {"Cache-Control": "no-cache"}
+
+
+@router.get("/songs/{song_id}/transcriptions")
+async def list_transcriptions(
+    song_id: str,
+    db: aiosqlite.Connection = Depends(db_dependency),
+):
+    """Natures de transcription disponibles pour ce chant, sans les données.
+
+    C'est ce que l'interface consulte pour savoir s'il faut proposer la bascule
+    sur une tranche de mixage, et à quel point s'y fier. Charger les frappes
+    pour répondre à cette question-là annulerait tout l'intérêt d'une table à
+    part — d'où la confiance ici, et les données nulle part.
+    """
+    resumes = await TranscriptionRepository(db).summaries_for(song_id)
+    return [resume.model_dump(mode="json") for resume in resumes]
+
+
+@router.get("/songs/{song_id}/transcriptions/{kind}")
+async def get_transcription(
+    song_id: str,
+    kind: TranscriptionKind,
+    response: Response,
+    db: aiosqlite.Connection = Depends(db_dependency),
+):
+    """Retourne une transcription. 404 si elle n'existe pas.
+
+    Le 404 n'est pas une erreur à afficher : c'est la réponse normale pour un
+    chant importé avant la transcription, ou dont l'analyse n'a rien donné. Le
+    client y répond en jouant le stem audio.
+    """
+    transcription = await TranscriptionRepository(db).get(song_id, kind)
+    if transcription is None:
+        raise TranscriptionNotFoundError(song_id, kind.value)
+    response.headers.update(_TRANSCRIPTION_CACHE)
+    return transcription.model_dump(mode="json")
+
+
+@router.post("/songs/{song_id}/transcriptions/{kind}/redetect")
+async def redetect_transcription(song_id: str, kind: TranscriptionKind):
+    """Relance la transcription, correction manuelle comprise.
+
+    Écrase ce qui a pu être corrigé à la main : c'est le sens de la demande, et
+    l'interface prévient avant d'appeler — même contrat que la grille rythmique.
+    """
+    if kind not in (TranscriptionKind.drums, TranscriptionKind.bass):
+        raise ValidationError(
+            f"La transcription « {kind.value} » n'est pas encore disponible. "
+            "Seules la batterie et la basse le sont pour l'instant."
+        )
+    if not has_separation_engine():
+        raise SeparationEngineMissingError()
+
+    from ..services.transcription_service import redetect
+    transcription = await redetect(song_id, kind)
+    if transcription is None:
+        raise TranscriptionNotFoundError(song_id, kind.value)
+    return transcription.model_dump(mode="json")
+
+
+@router.post("/songs/{song_id}/transcriptions/bass/force-chords")
+async def force_bass_chord_fallback(song_id: str):
+    """Force le filet d'accords (Lot D) sur la basse, jugement humain requis.
+
+    Distinct de `.../bass/redetect` : celui-ci ne relance pas `pyin` ni
+    `crepe_notes`, il remplace directement ce qu'il y a par la fondamentale de
+    chaque accord détecté. Voir `transcription_service.forcer_filet_accords`
+    pour pourquoi ce choix ne peut pas encore se prendre tout seul.
+    """
+    from ..services.transcription_service import forcer_filet_accords
+    transcription = await forcer_filet_accords(song_id)
+    if transcription is None:
+        raise TranscriptionNotFoundError(song_id, "bass")
+    return transcription.model_dump(mode="json")
+
+
+def _valider_donnees_editees(kind: TranscriptionKind, data: dict) -> None:
+    """Rejette poliment une forme de `data` incohérente avec `kind`.
+
+    Moins tolérant que `Transcription.fromDrums`/`BassLine.from` côté client, qui
+    écartent les événements malformés un par un : ici la source est notre propre
+    éditeur et non un import externe, donc une forme incohérente signale un bug
+    côté client plutôt qu'un enregistrement à sauver coûte que coûte.
+    """
+    if kind == TranscriptionKind.drums:
+        pieces = data.get("pieces")
+        if not isinstance(pieces, list) or not pieces or not all(
+            isinstance(p, str) for p in pieces
+        ):
+            raise ValidationError("« pieces » doit être une liste de noms non vide.")
+        hits = data.get("hits")
+        if not isinstance(hits, list):
+            raise ValidationError("« hits » doit être une liste.")
+        for hit in hits:
+            valide = (
+                isinstance(hit, list)
+                and len(hit) >= 3
+                and isinstance(hit[0], (int, float))
+                and isinstance(hit[1], int)
+                and 0 <= hit[1] < len(pieces)
+                and isinstance(hit[2], (int, float))
+            )
+            if not valide:
+                raise ValidationError(f"Frappe invalide : {hit!r}")
+    else:  # bass
+        notes = data.get("notes")
+        if not isinstance(notes, list):
+            raise ValidationError("« notes » doit être une liste.")
+        for note in notes:
+            valide = (
+                isinstance(note, list)
+                and len(note) >= 4
+                and all(isinstance(v, (int, float)) for v in note[:4])
+            )
+            if not valide:
+                raise ValidationError(f"Note invalide : {note!r}")
+
+
+@router.put("/songs/{song_id}/transcriptions/{kind}")
+async def save_transcription(
+    song_id: str,
+    kind: TranscriptionKind,
+    body: TranscriptionEdit,
+    db: aiosqlite.Connection = Depends(db_dependency),
+):
+    """Enregistre une correction manuelle. Toujours rangée `source: manual`.
+
+    C'est le sens même d'un PUT sur cette route : l'utilisateur vient de
+    trancher à la main, et cette correction ne sera plus jamais écrasée par une
+    détection automatique lancée en arrière-plan — seule une redétection
+    demandée explicitement (`/redetect`) y passera outre.
+
+    `confidence` n'est pas recalculée ici : elle mesure la fidélité d'une
+    *détection* à la grille rythmique, et une correction manuelle ne la rend ni
+    meilleure ni pire. Le client renvoie la valeur qu'il avait chargée.
+    """
+    if kind not in (TranscriptionKind.drums, TranscriptionKind.bass):
+        raise ValidationError(
+            f"La transcription « {kind.value} » ne s'édite pas. "
+            "Seules la batterie et la basse le peuvent."
+        )
+    _valider_donnees_editees(kind, body.data)
+
+    transcription = Transcription(
+        song_id=song_id,
+        kind=kind,
+        data=body.data,
+        confidence=body.confidence,
+        source="manual",
+    )
+    enregistree = await TranscriptionRepository(db).upsert(transcription)
+    return enregistree.model_dump(mode="json")
+
+
 # --- Band Cues ---------------------------------------------------------------
 
 @router.post("/songs/{song_id}/cues")
@@ -602,6 +773,64 @@ async def delete_cue(
     song.cues = [c for c in song.cues if c.id != cue_id]
     await repo.update_cues(song_id, song.cues)
     return {"ok": True}
+
+
+# --- Paroles -----------------------------------------------------------------
+
+@router.put("/songs/{song_id}/lyrics")
+async def update_lyrics(
+    song_id: str,
+    lyrics: list[LyricBlock],
+    db: aiosqlite.Connection = Depends(db_dependency),
+):
+    """Remplace toutes les paroles d'un chant.
+
+    L'éditeur envoie l'état complet plutôt que des modifications : les blocs
+    sont peu nombreux, ils se réordonnent et se fusionnent en cours d'édition,
+    et un protocole incrémental n'aurait ici que des inconvénients.
+    """
+    repo = SongRepository(db)
+    await repo.get_by_id(song_id)
+    await repo.update_lyrics(song_id, lyrics)
+    return {"ok": True}
+
+
+@router.post("/songs/{song_id}/lyrics/import")
+async def import_lyrics(
+    song_id: str,
+    file: UploadFile = File(...),
+    db: aiosqlite.Connection = Depends(db_dependency),
+):
+    """Convertit un fichier de paroles en blocs — **sans rien enregistrer**.
+
+    L'analyse d'un texte libre se trompe forcément quelque part : découpage,
+    étiquettes, rattachement. Le résultat est donc une proposition, que
+    l'éditeur affiche et que l'utilisateur corrige avant de la valider par un
+    `PUT`. Écrire ici écraserait un texte déjà saisi sur un pari.
+    """
+    from ..services import lyrics_import
+
+    nom = file.filename or ""
+    extension = "." + nom.rsplit(".", 1)[1].lower() if "." in nom else ""
+    if extension and extension not in lyrics_import.EXTENSIONS_ACCEPTEES:
+        raise ValidationError(
+            f"Format de paroles non reconnu : {extension}. "
+            f"Formats acceptés : {', '.join(sorted(lyrics_import.EXTENSIONS_ACCEPTEES))}."
+        )
+
+    octets = await file.read()
+    if len(octets) > lyrics_import.MAX_TAILLE_OCTETS:
+        raise ValidationError(
+            f"Fichier de paroles trop volumineux "
+            f"({len(octets) // 1024} ko, maximum {lyrics_import.MAX_TAILLE_OCTETS // 1024} ko)."
+        )
+
+    repo = SongRepository(db)
+    song = await repo.get_by_id(song_id)
+
+    blocs = lyrics_import.analyser(lyrics_import.decoder(octets), nom)
+    lyrics_import.rattacher(blocs, song.sections)
+    return [bloc.model_dump() for bloc in blocs]
 
 
 @router.delete("/songs/{song_id}")

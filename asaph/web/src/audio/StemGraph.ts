@@ -12,7 +12,8 @@
 
 import * as Tone from 'tone'
 
-import type { StemName, StemState } from './types'
+import { SILENCE_DB, SPLICE_FADE_SECONDS } from './types'
+import type { ChannelSource, StemName, StemState } from './types'
 
 /**
  * Rend son entrée stéréo au panoramique d'un `PanVol`.
@@ -62,6 +63,34 @@ export class StemGraph {
 
   /** Vitesse de lecture courante, à réappliquer aux stems qui arrivent en retard. */
   private playbackRate = 1
+
+  /**
+   * Sources de remplacement branchées sur un canal — le kit de batterie, et
+   * demain la basse rejouée.
+   *
+   * Elles se branchent sur le **même** `PanVol` que le stem qu'elles
+   * remplacent, jamais sur un canal à part. C'est ce qui fait que le fader, le
+   * panoramique, la coupure, le solo et les presets d'ambiance continuent de
+   * fonctionner sans une ligne de code en plus, et que l'écran de scène ne
+   * gagne aucune commande.
+   *
+   * Le type est `Tone.Volume` et non `ToneAudioNode` : il faut pouvoir régler
+   * le niveau de la source pour la faire entrer et sortir, et `Volume` est le
+   * plus petit nœud qui le permette.
+   */
+  private readonly alternates = new Map<StemName, Tone.Volume>()
+  private readonly sources = new Map<StemName, ChannelSource>()
+
+  /**
+   * Niveau voulu pour la source active de chaque canal, en dB.
+   *
+   * Distinct du volume du canal : les presets d'ambiance baissent un stem
+   * *sans* toucher au réglage de la table de mixage, que l'utilisateur doit
+   * retrouver intact en quittant le preset. Cette table mémorise ce niveau-là
+   * pour qu'une bascule de source le reprenne — sans elle, passer au kit
+   * pendant le mode prière remonterait la batterie à plein.
+   */
+  private readonly niveauSource = new Map<StemName, number>()
 
   /** Conteneur de la première vague. Exposé pour les tests. */
   readonly players: Tone.Players
@@ -242,15 +271,82 @@ export class StemGraph {
   }
 
   /**
-   * Rampe sur le **player** d'un stem, pas sur son canal.
+   * Rampe sur la **source active** d'un canal, pas sur son canal de mixage.
    *
    * Distinction volontaire : les presets d'ambiance (Doux / Prière) doivent
    * pouvoir baisser un stem sans écraser le réglage de la table de mixage, que
    * l'utilisateur retrouvera intact en quittant le preset.
+   *
+   * « Source active » et non « player » : quand la batterie joue sur le kit, le
+   * player du stem est déjà au silence, et lui envoyer la rampe du mode prière
+   * ne baisserait rien — pire, la rampe de retour au mode normal le
+   * ressusciterait, et l'on entendrait la batterie deux fois.
    */
-  rampStemPlayer(name: StemName, db: number, seconds: number): void {
+  rampChannelSource(name: StemName, db: number, seconds: number): void {
+    this.niveauSource.set(name, db)
+    const source = this.sourceActive(name)
+    if (source) source.volume.rampTo(db, seconds)
+  }
+
+  /**
+   * Branche une source de remplacement sur le canal d'un stem.
+   *
+   * Elle naît muette : c'est `setChannelSource` qui décide de ce qu'on entend,
+   * et brancher ne doit jamais faire de bruit. Rend faux quand le canal n'est
+   * pas câblé — un stem encore en vol, ou absent du chant — auquel cas
+   * l'appelant garde la main sur son nœud.
+   */
+  attachAlternate(name: StemName, node: Tone.Volume): boolean {
+    const channel = this.channels.get(name)
+    if (!channel || this.isDisposed) return false
+
+    this.alternates.get(name)?.disconnect()
+    node.volume.value = SILENCE_DB
+    node.connect(channel)
+    this.alternates.set(name, node)
+    if (!this.sources.has(name)) this.sources.set(name, 'audio')
+    return true
+  }
+
+  /**
+   * Choisit laquelle des deux sources du canal s'entend.
+   *
+   * Un fondu croisé de 25 ms, et non une coupure : déplacer le son d'une source
+   * à l'autre au milieu d'une onde produit un clic, et sur la sono d'une église
+   * un clic passe par tous les haut-parleurs à la fois. La même durée que le
+   * raccord d'un saut, pour la même raison — voir `SPLICE_FADE_SECONDS`.
+   *
+   * Sans source de remplacement branchée, l'appel est ignoré : il n'y a rien
+   * vers quoi basculer, et couper le stem laisserait un canal muet.
+   */
+  setChannelSource(
+    name: StemName,
+    source: ChannelSource,
+    fadeSeconds = SPLICE_FADE_SECONDS,
+  ): void {
+    const alternate = this.alternates.get(name)
     const player = this.player(name)
-    if (player) player.volume.rampTo(db, seconds)
+    if (!alternate) return
+
+    this.sources.set(name, source)
+    // Le niveau retrouvé est celui du preset en cours, pas zéro : basculer sur
+    // le kit pendant le mode prière ne doit pas remonter la batterie à plein.
+    const niveau = this.niveauSource.get(name) ?? 0
+    const versKit = source === 'kit'
+
+    alternate.volume.rampTo(versKit ? niveau : SILENCE_DB, fadeSeconds)
+    if (player) player.volume.rampTo(versKit ? SILENCE_DB : niveau, fadeSeconds)
+  }
+
+  /** Ce qui sonne sur ce canal. `audio` tant que rien n'a été branché. */
+  channelSource(name: StemName): ChannelSource {
+    return this.sources.get(name) ?? 'audio'
+  }
+
+  /** Le nœud dont le niveau doit suivre les presets d'ambiance. */
+  private sourceActive(name: StemName): Tone.Volume | Tone.Player | null {
+    if (this.channelSource(name) === 'kit') return this.alternates.get(name) ?? null
+    return this.player(name)
   }
 
   setPlaybackRate(rate: number): void {
@@ -269,6 +365,14 @@ export class StemGraph {
   dispose(): void {
     if (this.isDisposed) return
     this.isDisposed = true
+
+    // Les sources de remplacement ne sont **pas** libérées ici : elles
+    // appartiennent au moteur qui les a fabriquées, et c'est lui qui les
+    // détruit. On se contente de les débrancher du canal qui va disparaître.
+    this.alternates.forEach((node) => node.disconnect())
+    this.alternates.clear()
+    this.sources.clear()
+    this.niveauSource.clear()
 
     this.channels.forEach((channel) => channel.dispose())
     this.channels.clear()

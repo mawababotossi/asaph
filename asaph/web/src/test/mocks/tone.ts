@@ -38,7 +38,13 @@ export function toneRegistry() {
     disposed: (type?: string) => registry.filter(match(type)).filter((e) => e.instance.disposed).length,
     /** Instances créées mais jamais disposées — une fuite si non nulle en fin de test. */
     alive: (type?: string) => registry.filter(match(type)).filter((e) => !e.instance.disposed).length,
-    instances: (type: string) => registry.filter(match(type)).map((e) => e.instance),
+    /**
+     * Instances d'un type. Le paramètre générique évite un `as` sur chaque
+     * appel quand le test lit une propriété propre à la sous-classe
+     * (`GrainPlayer.detune`, par exemple).
+     */
+    instances: <T extends MockNode = MockNode>(type: string) =>
+      registry.filter(match(type)).map((e) => e.instance) as T[],
   }
 }
 
@@ -49,6 +55,22 @@ export function toneRegistry() {
 let loadDelayMs = 0
 let manualLoads: Array<() => void> = []
 let loadMode: 'auto' | 'manual' = 'auto'
+let downloads = 0
+/** Les URLs téléchargées, dans l'ordre. Permet de compter par famille. */
+const urlsTelechargees: string[] = []
+let bufferDuration = MOCK_STEM_DURATION
+const chargementsRates = new Set<string>()
+
+/**
+ * Nombre de téléchargements effectifs depuis le dernier reset.
+ *
+ * À préférer au décompte d'instances de `ToneAudioBuffer` : Tone.js en crée une
+ * par lecteur même quand tous se partagent le même fichier, si bien que compter
+ * les instances reviendrait à compter des requêtes qui n'existent pas.
+ */
+export function toneDownloads(filtre?: (url: string) => boolean): number {
+  return filtre ? urlsTelechargees.filter(filtre).length : downloads
+}
 
 /**
  * Contrôle le moment où les buffers simulés se déclarent chargés.
@@ -61,11 +83,48 @@ export function setToneLoadMode(mode: 'auto' | 'manual', delayMs = 0): void {
   loadDelayMs = delayMs
 }
 
+/**
+ * Fait échouer le chargement de cette URL, comme un pad supprimé du disque
+ * pendant qu'un pack le référence encore.
+ */
+export function failToneLoad(url: string): void {
+  chargementsRates.add(url)
+}
+
+/**
+ * Durée des buffers simulés créés ensuite, en secondes.
+ *
+ * Sert aux tests qui raisonnent sur la mémoire occupée : un pad du commerce
+ * dure un quart d'heure, et c'est cette durée-là, pas le nombre de fichiers,
+ * qui décide de ce qu'on peut garder décodé.
+ */
+export function setToneBufferDuration(seconds: number): void {
+  bufferDuration = seconds
+}
+
 /** Déclenche tous les chargements en attente (mode `manual`). */
 export function flushToneLoads(): void {
   const pending = manualLoads
   manualLoads = []
   pending.forEach((fn) => fn())
+}
+
+/**
+ * Déroule les chargements en attente jusqu'à ce qu'il n'en reste plus.
+ *
+ * Les stems d'un chant se décodent **en série** — chacun n'est demandé qu'une
+ * fois le précédent arrivé, pour ne pas saturer le processeur. Un seul
+ * `flushToneLoads()` n'en libère donc qu'un, et il faut rendre la main entre
+ * deux tours pour que le suivant ait le temps de s'inscrire.
+ *
+ * `maxTours` borne le nombre de vagues libérées : un test qui veut laisser une
+ * vague tardive en vol s'en sert pour ne relâcher que la première.
+ */
+export async function drainToneLoads(maxTours = 50): Promise<void> {
+  for (let tour = 0; tour < maxTours && manualLoads.length > 0; tour += 1) {
+    flushToneLoads()
+    for (let i = 0; i < 8; i += 1) await Promise.resolve()
+  }
 }
 
 function scheduleLoad(done: () => void): void {
@@ -123,7 +182,6 @@ export class MockNode {
   pan = new MockParam(0)
   wet = new MockParam(1)
   frequency = new MockParam(440)
-  detune = new MockParam(0)
 
   mute = false
   loop = false
@@ -185,7 +243,8 @@ export class MockNode {
     return this
   }
 
-  set(): this {
+  /** Variadique : les sous-classes qui redéfinissent `set()` prennent un argument. */
+  set(..._args: unknown[]): this {
     return this
   }
 
@@ -219,22 +278,170 @@ export class Player extends MockNode {
   }
 }
 
+/**
+ * Buffer audio, avec le piège de Tone.js reproduit tel quel.
+ *
+ * Ce piège : un buffer qui en recopie un autre **pas encore chargé** ne peut
+ * pas attendre, alors il s'inscrit sur le `onload` de la source — en écrasant
+ * ce qui s'y trouvait. Sur un pad granulaire, où quatre couches se branchent
+ * sur le même buffer, seule la dernière est donc prévenue, et le `onload` que
+ * l'appelant avait posé a disparu au passage.
+ *
+ * Un mock qui se contenterait de partager la référence rendrait le pad muet en
+ * production tout en gardant les tests au vert : c'est exactement ce qui est
+ * arrivé.
+ */
+export class ToneAudioBuffer extends MockNode {
+  loaded = false
+  duration = bufferDuration
+  url: string | undefined
+  /** Publique et réassignable, comme dans Tone.js — c'est tout le problème. */
+  onload: ((buffer: ToneAudioBuffer) => void) | undefined
+
+  constructor(source?: string | ToneAudioBuffer, onload?: (buffer: ToneAudioBuffer) => void) {
+    super('ToneAudioBuffer')
+    this.onload = onload
+    if (source instanceof ToneAudioBuffer) this.set(source)
+    else if (typeof source === 'string') void this.load(source)
+  }
+
+  /** Un téléchargement, et un seul par appel. Compté par `toneDownloads()`. */
+  load(url: string): Promise<this> {
+    this.url = url
+    downloads += 1
+    urlsTelechargees.push(url)
+    return new Promise((resolve, reject) => {
+      scheduleLoad(() => {
+        if (chargementsRates.has(url)) {
+          reject(new Error(`Fichier introuvable : ${url}`))
+          return
+        }
+        this.loaded = true
+        this.onload?.(this)
+        resolve(this)
+      })
+    })
+  }
+
+  /**
+   * Recopie un autre buffer. L'URL suit tout de suite — les tests s'en servent
+   * pour savoir quel fichier une couche est censée lire — mais le son, lui,
+   * n'arrive qu'au chargement, et seulement pour le dernier inscrit.
+   */
+  set(source: ToneAudioBuffer): this {
+    this.url = source.url
+    if (source.loaded) {
+      this.duration = source.duration
+      this.loaded = true
+    } else {
+      source.onload = () => {
+        this.set(source)
+        this.onload?.(this)
+      }
+    }
+    return this
+  }
+}
+
+/**
+ * Lecteur granulaire du pad fichier.
+ *
+ * `detune` est un nombre nu et non un `MockParam` : c'est le contrat de la
+ * vraie classe Tone.js, et c'est justement ce qui oblige `GranularPad` à ramper
+ * son glissando à la main. Un mock qui offrirait `detune.rampTo()` masquerait
+ * la contrainte que le code de production doit contourner.
+ */
+export class GrainPlayer extends MockNode {
+  /**
+   * Comme dans Tone.js : une copie privée, **pas** la référence partagée. C'est
+   * elle qui doit recevoir le son pour que la couche s'entende.
+   */
+  readonly buffer: ToneAudioBuffer
+  detune = 0
+  grainSize = 0.2
+  overlap = 0.1
+
+  constructor(
+    options?: string | { url?: string | ToneAudioBuffer; onload?: () => void; [k: string]: unknown },
+  ) {
+    super('GrainPlayer')
+    const opts = typeof options === 'object' && options ? options : {}
+    const source = typeof options === 'string' ? options : opts.url
+
+    this.buffer = new ToneAudioBuffer(source, opts.onload as (() => void) | undefined)
+
+    if (typeof opts.loop === 'boolean') this.loop = opts.loop
+    if (typeof opts.playbackRate === 'number') this.playbackRate = opts.playbackRate
+    if (typeof opts.detune === 'number') this.detune = opts.detune
+    if (typeof opts.grainSize === 'number') this.grainSize = opts.grainSize
+    if (typeof opts.overlap === 'number') this.overlap = opts.overlap
+    if (typeof opts.volume === 'number') this.volume.value = opts.volume
+  }
+
+  /** Le fichier lu par cette couche. Sert aux tests à l'identifier. */
+  get url(): string | undefined {
+    return this.buffer.url
+  }
+
+  /** Vrai seulement si le son est réellement parvenu jusqu'à cette couche. */
+  get loaded(): boolean {
+    return this.buffer.loaded
+  }
+
+  override dispose(): this {
+    this.buffer.dispose()
+    return super.dispose()
+  }
+}
+
+export class Gain extends MockNode {
+  gain: MockParam
+
+  constructor(value = 1) {
+    super('Gain')
+    this.gain = new MockParam(value)
+  }
+}
+
 export class Players extends MockNode {
   loaded = false
-  /** URLs reçues à la construction : c'est là qu'on voit si le cache a servi. */
+  /**
+   * URLs reçues à la construction : c'est là qu'on voit si le cache a servi.
+   *
+   * Le conteneur reçoit des buffers déjà décodés — ils sont chargés un par un
+   * en amont — mais chacun porte l'URL dont il vient, et c'est elle qui
+   * intéresse les tests.
+   */
   readonly urls: Record<string, string>
   private readonly _players = new Map<string, Player>()
 
-  constructor(options: { urls: Record<string, string>; onload?: () => void; [k: string]: unknown }) {
+  constructor(options: {
+    urls: Record<string, string | ToneAudioBuffer>
+    onload?: () => void
+    [k: string]: unknown
+  }) {
     super('Players')
-    this.urls = { ...(options.urls ?? {}) }
+    const entrees = Object.entries(options.urls ?? {})
+    this.urls = Object.fromEntries(
+      entrees.map(([name, source]) => [
+        name,
+        source instanceof ToneAudioBuffer ? (source.url ?? '') : source,
+      ]),
+    )
     // Les Player enfants sont créés immédiatement et déjà chargés : c'est le
     // conteneur qui porte l'asynchronisme, comme dans Tone.js.
-    for (const name of Object.keys(options.urls ?? {})) {
+    for (const [name] of entrees) {
       const child = new Player()
       child.loaded = true
       child.buffer = { duration: MOCK_STEM_DURATION, loaded: true }
       this._players.set(name, child)
+    }
+    // Tone ne rappelle pas `onload` pour des buffers déjà chargés ; le
+    // conteneur, lui, est prêt tout de suite. Le mock dit la même chose.
+    const toutDejaLa = entrees.every(([, source]) => source instanceof ToneAudioBuffer)
+    if (toutDejaLa && entrees.length > 0) {
+      this.loaded = true
+      return
     }
     scheduleLoad(() => {
       this.loaded = true
@@ -251,6 +458,102 @@ export class Players extends MockNode {
   override dispose(): this {
     this._players.forEach((p) => p.dispose())
     return super.dispose()
+  }
+}
+
+/**
+ * Sampler polyphonique, tel que le kit de batterie s'en sert.
+ *
+ * Il retient chaque `triggerAttack` avec sa note, son instant et sa vélocité.
+ * C'est tout ce qu'un test peut honnêtement vérifier : que la bonne couche part
+ * au bon moment avec la bonne force. Que le son en sorte juste ne se vérifie
+ * qu'à l'oreille.
+ */
+export interface Frappe {
+  note: number | string
+  time: number
+  velocity: number
+  /**
+   * Secondes, pour une note qui a une fin. `undefined` pour une frappe.
+   *
+   * C'est ce qui distingue les deux moteurs : une frappe s'éteint toute seule,
+   * une corde de basse sonne tant qu'on ne l'étouffe pas.
+   */
+  duration?: number
+}
+
+export class Sampler extends MockNode {
+  /** Notes effectivement chargées, telles qu'elles ont été déclarées. */
+  readonly notes: string[]
+  readonly frappes: Frappe[] = []
+
+  /**
+   * L'enveloppe demandée, retenue telle quelle.
+   *
+   * Le double ne fabrique pas de son, donc il ne peut pas prouver qu'une note
+   * monte doucement. Il peut en revanche prouver que l'enveloppe a bien été
+   * **demandée** — et c'est ce qui manquait le jour où la basse a dû cesser de
+   * s'entendre partir.
+   */
+  readonly enveloppe: { attack?: unknown; release?: unknown; curve?: unknown }
+
+  constructor(options?: { urls?: Record<string, unknown>; [k: string]: unknown }) {
+    super('Sampler')
+    this.notes = Object.keys(options?.urls ?? {})
+    this.enveloppe = {
+      attack: options?.attack,
+      release: options?.release,
+      curve: options?.curve,
+    }
+    this.triggerAttack = (...args: unknown[]) => {
+      this.frappes.push({
+        note: args[0] as number | string,
+        time: (args[1] as number) ?? 0,
+        velocity: (args[2] as number) ?? 1,
+      })
+    }
+    // `(note, durée, instant, vélocité)` — l'ordre de Tone, où la durée
+    // s'insère en deuxième et décale tout le reste.
+    this.triggerAttackRelease = (...args: unknown[]) => {
+      this.frappes.push({
+        note: args[0] as number | string,
+        duration: args[1] as number,
+        time: (args[2] as number) ?? 0,
+        velocity: (args[3] as number) ?? 1,
+      })
+    }
+  }
+}
+
+/**
+ * Séquence d'évènements arrimée au Transport.
+ *
+ * Le mock ne simule pas l'horloge : il retient les évènements et permet de les
+ * déclencher à la main (`jouerA`). Ce qu'un test doit pouvoir prouver, c'est
+ * que la bonne liste d'instants a été programmée et que le rappel frappe la
+ * bonne pièce — pas que Tone.js sache compter le temps.
+ */
+export class Part<T extends { time: number } = { time: number }> extends MockNode {
+  readonly events: T[]
+  private readonly callback: (time: number, value: T) => void
+
+  constructor(callback: (time: number, value: T) => void, events: T[] = []) {
+    super('Part')
+    this.callback = callback
+    this.events = [...events].sort((a, b) => a.time - b.time)
+  }
+
+  get length(): number {
+    return this.events.length
+  }
+
+  /** Déclenche tous les évènements de `[from, to[`, comme le ferait le Transport. */
+  jouerA(from: number, to: number): void {
+    for (const evenement of this.events) {
+      if (evenement.time >= from && evenement.time < to) {
+        this.callback(evenement.time, evenement)
+      }
+    }
   }
 }
 
@@ -324,8 +627,12 @@ export class Synth extends MockNode {
   }
 }
 export class Filter extends MockNode {
-  constructor() {
+  /** Les réglages demandés. Même raison que `Sampler.enveloppe`. */
+  readonly reglages: Record<string, unknown>
+
+  constructor(options?: Record<string, unknown>) {
     super('Filter')
+    this.reglages = { ...(options ?? {}) }
   }
 }
 export class Chorus extends MockNode {
@@ -537,6 +844,10 @@ export function resetToneMock(): void {
   manualLoads = []
   loadMode = 'auto'
   loadDelayMs = 0
+  downloads = 0
+  urlsTelechargees.length = 0
+  bufferDuration = MOCK_STEM_DURATION
+  chargementsRates.clear()
   startCalls = 0
   Transport.reset()
   Destination.volume = new MockParam(0)

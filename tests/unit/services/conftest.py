@@ -187,6 +187,9 @@ def mock_settings_in_services(settings_override, monkeypatch):
     Utilise settings_override avec chemins temporaires au lieu des settings réels.
     """
     monkeypatch.setattr("asaph.services.song_service.get_settings", lambda: settings_override)
+    monkeypatch.setattr(
+        "asaph.services.transcription_service.get_settings", lambda: settings_override
+    )
     return settings_override
 
 
@@ -211,4 +214,8 @@ def db_in_services(db_connection: aiosqlite.Connection, monkeypatch) -> aiosqlit
         yield db_connection
 
     monkeypatch.setattr("asaph.services.song_service.get_db", _get_db)
+    # Même raison, et une conséquence plus fâcheuse encore si on l'oublie : la
+    # transcription est appelée depuis l'import, et sa connexion non détournée
+    # écrirait dans la bibliothèque réelle de la personne qui lance les tests.
+    monkeypatch.setattr("asaph.services.transcription_service.get_db", _get_db)
     return db_connection

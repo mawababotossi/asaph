@@ -34,6 +34,19 @@ def avec_moteur_inprocess(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(capabilities, "SEPARATION_MODULES", ("json", "pathlib"))
 
 
+@pytest.fixture
+def sans_moteur_crepe_bass(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Simule un interpréteur dépourvu de la pile crepe_notes/madmom."""
+    monkeypatch.setattr(capabilities, "CREPE_BASS_MODULES", (ABSENT,))
+
+
+@pytest.fixture
+def avec_moteur_crepe_bass(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Simule un interpréteur où crepe_notes/madmom sont installés, sans rien
+    exiger de réel."""
+    monkeypatch.setattr(capabilities, "CREPE_BASS_MODULES", ("json", "pathlib"))
+
+
 def _make_engine_venv(settings: Settings, *, pret: bool = True) -> Path:
     """Crée la coquille d'un environnement dédié : son interpréteur, et le
     marqueur d'installation réussie sauf si `pret` est faux — le cas d'une
@@ -73,6 +86,18 @@ class TestMoteurInprocess:
     ) -> None:
         assert capabilities.missing_separation_modules() == []
         assert capabilities.has_inprocess_engine() is True
+
+
+class TestMoteurCrepeBass:
+    def test_liste_les_modules_manquants(self, sans_moteur_crepe_bass: None) -> None:
+        assert capabilities.missing_crepe_bass_modules() == [ABSENT]
+        assert capabilities.has_crepe_bass_engine() is False
+
+    def test_rien_ne_manque_quand_tout_est_la(
+        self, avec_moteur_crepe_bass: None
+    ) -> None:
+        assert capabilities.missing_crepe_bass_modules() == []
+        assert capabilities.has_crepe_bass_engine() is True
 
 
 class TestMoteurDedie:
@@ -137,6 +162,11 @@ class TestDescribe:
         assert etat["separation_location"] is None
         assert etat["missing_modules"] == [ABSENT]
         assert etat["engine_dir"] == str(settings_override.data_dir / "engine")
+
+    def test_signale_bass_crepe_separement(
+        self, sans_moteur_crepe_bass: None, settings_override: Settings
+    ) -> None:
+        assert capabilities.describe(settings_override)["bass_crepe"] is False
 
     def test_prefere_linterpreteur_courant_a_lenvironnement_dedie(
         self, avec_moteur_inprocess: None, settings_override: Settings

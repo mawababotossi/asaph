@@ -152,8 +152,9 @@ export function PackDetail({
       </div>
 
       <p className="text-[#555577] text-[10px] mt-3 text-center">
-        Cliquez sur une note vide pour envoyer un fichier audio (10 Mo maximum). Le pad choisit
-        automatiquement celui qui correspond à la tonalité du chant.
+        Cliquez sur une note vide pour envoyer un fichier audio (60 Mo maximum). Le pad choisit
+        celui qui correspond à la tonalité du chant — et transpose la note la plus proche pour
+        les tonalités manquantes, si bien qu’un seul fichier suffit déjà à jouer.
       </p>
     </div>
   )

@@ -59,7 +59,11 @@ async def list_pad_files():
         return [f.model_dump() for f in files]
 
 
-MAX_PAD_FILE_SIZE = 10 * 1024 * 1024  # 10 MB
+# Un pad du commerce dure dix à vingt minutes — c'est ce qui lui évite de
+# tourner en rond de façon audible. À 192 kbit/s, vingt minutes pèsent ~28 Mo,
+# soit trois fois l'ancienne limite de 10 Mo : elle rejetait la quasi-totalité
+# des packs réellement distribués.
+MAX_PAD_FILE_SIZE = 60 * 1024 * 1024  # 60 MB
 
 
 @router.post("/pad-files")
@@ -127,7 +131,14 @@ async def delete_pad_file(file_id: str):
 
 @router.get("/pad-files/{file_id}/audio")
 async def get_pad_file_audio(file_id: str):
-    """Retourne le fichier audio pad pour lecture."""
+    """Retourne le fichier audio pad pour lecture.
+
+    Le contenu est immuable : un identifiant de pad désigne toujours le même
+    fichier, remplacer un pad revient à en créer un autre. Le navigateur peut
+    donc le garder sans jamais revalider — un pad pèse une quinzaine de
+    mégaoctets et doit sonner à l'instant où on le demande, pas après un
+    aller-retour réseau.
+    """
     async with get_db() as db:
         repo = PadFileRepository(db)
         pad_file = await repo.get_by_id(file_id)
@@ -138,7 +149,11 @@ async def get_pad_file_audio(file_id: str):
         if not path.exists():
             return JSONResponse(status_code=404, content={"detail": "Fichier physique manquant"})
 
-        return FileResponse(str(path), filename=pad_file.filename)
+        return FileResponse(
+            str(path),
+            filename=pad_file.filename,
+            headers={"Cache-Control": "private, max-age=31536000, immutable"},
+        )
 
 
 class PadFileUpdate(PydanticBaseModel):

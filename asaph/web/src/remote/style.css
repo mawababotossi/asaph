@@ -98,6 +98,32 @@ body {
   display: none;
 }
 
+/* -- Les paroles de la section en cours ---------------------------------- */
+
+/* Lecture seule, sans une seule cible tactile : le téléphone garde quatre
+   touches et n'en gagne pas une cinquième pour montrer ou cacher le texte. */
+.paroles {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  padding: 0.25rem 1rem 0.75rem;
+}
+
+.paroles p {
+  margin: 0 0 0.45rem;
+  font-size: 1.25rem;
+  line-height: 1.35;
+  /* Un couplet chanté se lit d'un coup d'œil, pas mot à mot : la coupure des
+     mots longs vaut mieux qu'un débordement horizontal. */
+  overflow-wrap: anywhere;
+}
+
+.paroles[hidden] {
+  display: none;
+}
+
 /* -- Les quatre touches ------------------------------------------------- */
 
 .grille {
@@ -108,6 +134,13 @@ body {
   gap: 0.6rem;
   padding: 0 0.75rem 0.5rem;
   min-height: 0;
+}
+
+/* Quand le texte est là, il prend la place libre et les touches gardent la
+   leur : on doit pouvoir appuyer sans regarder, même au milieu d'un couplet. */
+.paroles:not([hidden]) ~ .grille {
+  flex: 0 0 auto;
+  height: 40vh;
 }
 
 .touche {

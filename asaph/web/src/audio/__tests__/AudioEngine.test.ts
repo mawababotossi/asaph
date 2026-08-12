@@ -6,7 +6,7 @@
  * objets Tone, jamais sur le son — le mock ne simule pas d'audio.
  */
 
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { AudioEngine } from '../AudioEngine'
 import { LoadAbortedError, preferredCodec, resetCodecNegocie, stemUrl } from '../SongLoader'
@@ -14,6 +14,7 @@ import type { SongAssets, StemName, StemState } from '../types'
 import * as Tone from '../../test/mocks/tone'
 import type { MockNode, MockParam } from '../../test/mocks/tone'
 import { toneRegistry } from '../../test/mocks/tone'
+import { annoncerMemoire } from '../../test/setup'
 
 // Le moteur est typé contre le vrai Tone.js ; à l'exécution, l'alias de
 // `vitest.config.ts` y substitue le mock.
@@ -77,6 +78,13 @@ beforeEach(() => {
   engine = new AudioEngine()
 })
 
+// Les stems se décodent en série : une vague tardive laissée en vol survit
+// désormais à la fin du test, et son conteneur naîtrait dans le registre du
+// test suivant. `unload()` l'interrompt.
+afterEach(() => {
+  engine.unload()
+})
+
 describe('machine à états', () => {
   it('part de idle et passe par loading avant ready', async () => {
     expect(engine.state).toBe('idle')
@@ -86,7 +94,7 @@ describe('machine à états', () => {
     expect(engine.state).toBe('loading')
 
     await laisserCreerLesPlayers()
-    Tone.flushToneLoads()
+    await Tone.drainToneLoads()
     await chargement
     expect(engine.state).toBe('ready')
   })
@@ -178,7 +186,7 @@ describe('load', () => {
     const second = engine.load(chant('rapide', 120), { stems: mixage(), masterVolume: 80 })
     await laisserCreerLesPlayers()
 
-    Tone.flushToneLoads()
+    await Tone.drainToneLoads()
 
     await expect(premier).rejects.toBeInstanceOf(LoadAbortedError)
     const { duration } = await second
@@ -498,6 +506,66 @@ describe('chargement par priorité', () => {
     expect(resultat.pending).toEqual([])
   })
 
+  it('sur une machine à l’étroit, laisse dormir les stems coupés', async () => {
+    // Un stem décodé pèse ~190 Mo pour un chant de neuf minutes, et celui-là
+    // est coupé : personne ne l'entend. Le décoder d'office, c'est ce qui fait
+    // tomber l'onglet en plein culte.
+    annoncerMemoire(4)
+
+    const resultat = await engine.load(chant(), {
+      stems: mixage({ vocals: { muted: true } }),
+      masterVolume: 80,
+    })
+    await new Promise((r) => setTimeout(r, 20))
+
+    expect(resultat.pending).toEqual(['vocals'])
+    expect(engine.pendingStems).toEqual(['vocals'])
+    // Un seul conteneur : celui de la première vague.
+    expect(toneRegistry().created('Players')).toBe(1)
+  })
+
+  it('va chercher le stem coupé au moment où on le réclame', async () => {
+    annoncerMemoire(4)
+    await engine.load(chant(), {
+      stems: mixage({ vocals: { muted: true } }),
+      masterVolume: 80,
+    })
+    await new Promise((r) => setTimeout(r, 20))
+    expect(engine.pendingStems).toEqual(['vocals'])
+
+    engine.demanderStems(['vocals'])
+    await attendreStemsTardifs(engine)
+
+    expect(engine.pendingStems).toEqual([])
+    expect(engine.graph!.player('vocals')).not.toBeNull()
+  })
+
+  it('ne redemande pas un stem déjà parti le chercher', async () => {
+    annoncerMemoire(4)
+    await engine.load(chant(), {
+      stems: mixage({ vocals: { muted: true } }),
+      masterVolume: 80,
+    })
+    await new Promise((r) => setTimeout(r, 20))
+
+    engine.demanderStems(['vocals'])
+    engine.demanderStems(['vocals'])
+    await attendreStemsTardifs(engine)
+
+    // Deux conteneurs au lieu d'un, ce serait deux fois le décodage — et le
+    // second, sans canal à occuper, se ferait libérer aussitôt.
+    expect(toneRegistry().created('Players')).toBe(2)
+  })
+
+  it('ignore une demande portant sur un stem déjà branché', async () => {
+    await engine.load(chant(), { stems: mixage(), masterVolume: 80 })
+
+    engine.demanderStems(['drums'])
+    await new Promise((r) => setTimeout(r, 20))
+
+    expect(toneRegistry().created('Players')).toBe(1)
+  })
+
   it('respecte une liste de priorité explicite', async () => {
     const resultat = await engine.load(chant(), {
       stems: mixage(),
@@ -519,29 +587,32 @@ describe('chargement par priorité', () => {
     expect(resultat.pending).toEqual([])
   })
 
-  it('n’attache pas la vague tardive d’un chant abandonné, et libère son conteneur', async () => {
+  it('abandonne la vague tardive d’un chant qu’on a quitté, sans rien laisser derrière', async () => {
     Tone.setToneLoadMode('manual')
     const premier = engine.load(chant('a'), {
       stems: mixage({ vocals: { muted: true } }),
       masterVolume: 80,
     })
     await laisserCreerLesPlayers()
-    Tone.flushToneLoads() // première vague du chant « a »
+    // Seulement la première vague : la tardive doit rester en vol.
+    await Tone.drainToneLoads(5)
     await premier
 
     // Le chant change alors que la vague tardive de « a » est encore en vol.
     await laisserCreerLesPlayers()
     const second = engine.load(chant('b'), { stems: mixage(), masterVolume: 80 })
     await laisserCreerLesPlayers()
-    Tone.flushToneLoads()
+    await Tone.drainToneLoads()
     await second
     Tone.setToneLoadMode('auto')
     await new Promise((r) => setTimeout(r, 20))
 
     expect(engine.graph!.stems).toEqual(STEMS)
-    // Trois conteneurs créés — deux pour « a », un pour « b » —, et seul celui
-    // du chant courant est vivant.
-    expect(toneRegistry().created('Players')).toBe(3)
+    // Deux conteneurs seulement — la première vague de « a » et celle de « b ».
+    // Depuis que les stems se décodent un par un, l'annulation est vue entre
+    // deux d'entre eux : la vague tardive de « a » s'arrête en chemin, sans
+    // décoder le reste ni construire le conteneur qu'il aurait fallu libérer.
+    expect(toneRegistry().created('Players')).toBe(2)
     expect(toneRegistry().alive('Players')).toBe(1)
   })
 })

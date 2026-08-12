@@ -1,4 +1,4 @@
-import type { Song, ImportJob, ImportResult, FadeUpdate, MixerState, SongSection, BandCue, BeatGridData, ImportLibraryResult, PadFile, PadPack, EngineStatus, EngineInstallEvent, PreflightServeur, RemotePairing } from '../types';
+import type { Song, ImportJob, ImportResult, FadeUpdate, MixerState, SongSection, BandCue, BeatGridData, ImportLibraryResult, LyricBlock, PadFile, PadPack, EngineStatus, EngineInstallEvent, PreflightServeur, RemotePairing, TranscriptionKind, TranscriptionPayload, TranscriptionSummary } from '../types';
 import { FileEcriture, estUnePanneReseau } from './fileEcriture';
 import type { Ecriture } from './fileEcriture';
 
@@ -183,6 +183,28 @@ class ApiClient {
     await this.ecrire(`/songs/${songId}/cues/${cueId}`, 'DELETE');
   }
 
+  // --- Paroles ---
+
+  /** Remplace toutes les paroles d'un chant. Passe par la file hors ligne. */
+  async updateLyrics(songId: string, lyrics: LyricBlock[]): Promise<void> {
+    await this.ecrire(`/songs/${songId}/lyrics`, 'PUT', lyrics);
+  }
+
+  /**
+   * Convertit un fichier de paroles en blocs — sans rien enregistrer.
+   *
+   * Le serveur propose, l'éditeur dispose : l'analyse d'un texte libre se
+   * trompe forcément quelque part, et c'est `updateLyrics` qui grave.
+   */
+  async importLyrics(songId: string, file: File): Promise<LyricBlock[]> {
+    const formData = new FormData();
+    formData.append('file', file);
+    return this.fetch<LyricBlock[]>(`/songs/${songId}/lyrics/import`, {
+      method: 'POST',
+      body: formData,
+    });
+  }
+
   async redetectSections(songId: string): Promise<SongSection[]> {
     return this.fetch<SongSection[]>(`/songs/${songId}/sections/redetect`, {
       method: 'POST',
@@ -210,6 +232,75 @@ class ApiClient {
   async redetectBeatgrid(songId: string): Promise<BeatGridData> {
     return this.fetch<BeatGridData>(`/songs/${songId}/beatgrid/redetect`, {
       method: 'POST',
+    });
+  }
+
+  // --- Transcriptions ---
+
+  /**
+   * Ce que ce chant possède comme transcriptions, sans les données.
+   *
+   * Appelé au chargement de chaque chant : il faut que ce soit petit. Un chant
+   * sans transcription — la quasi-totalité d'une bibliothèque existante — rend
+   * une liste vide, ce qui n'est pas une erreur mais la réponse normale.
+   */
+  async getTranscriptions(songId: string): Promise<TranscriptionSummary[]> {
+    return this.fetch<TranscriptionSummary[]>(`/songs/${songId}/transcriptions`);
+  }
+
+  /**
+   * Une transcription entière. Appelée seulement quand on bascule dessus.
+   *
+   * Un 404 remonte comme une erreur ordinaire : l'appelant ne demande ceci
+   * qu'après avoir vu la nature dans l'inventaire, donc une absence signale
+   * vraiment quelque chose — une suppression concurrente, une base incohérente.
+   */
+  async getTranscription(
+    songId: string,
+    kind: TranscriptionKind,
+  ): Promise<TranscriptionPayload> {
+    return this.fetch<TranscriptionPayload>(`/songs/${songId}/transcriptions/${kind}`);
+  }
+
+  async redetectTranscription(
+    songId: string,
+    kind: TranscriptionKind,
+  ): Promise<TranscriptionPayload> {
+    return this.fetch<TranscriptionPayload>(
+      `/songs/${songId}/transcriptions/${kind}/redetect`,
+      { method: 'POST' },
+    );
+  }
+
+  /**
+   * Force la fondamentale de chaque accord détecté à la place de la basse
+   * transcrite — un jugement humain, pas une redétection. Distinct de
+   * `redetectTranscription('bass')` : celui-ci ne relance ni `pyin` ni
+   * `crepe_notes`, il les remplace sans condition. Voir
+   * `transcription_service.forcer_filet_accords`.
+   */
+  async forceBassChordFallback(songId: string): Promise<TranscriptionPayload> {
+    return this.fetch<TranscriptionPayload>(
+      `/songs/${songId}/transcriptions/bass/force-chords`,
+      { method: 'POST' },
+    );
+  }
+
+  /**
+   * Enregistre une correction manuelle. Le serveur range toujours le résultat
+   * en `source: 'manual'`, quelle que soit la provenance des données envoyées
+   * — c'est le sens même de cet appel.
+   */
+  async putTranscription(
+    songId: string,
+    kind: TranscriptionKind,
+    data: unknown,
+    confidence: number | null,
+  ): Promise<TranscriptionPayload> {
+    return this.fetch<TranscriptionPayload>(`/songs/${songId}/transcriptions/${kind}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ data, confidence }),
     });
   }
 
@@ -289,6 +380,18 @@ class ApiClient {
    */
   async getPreflight(): Promise<PreflightServeur> {
     return this.fetch<PreflightServeur>('/preflight');
+  }
+
+  /**
+   * Les kits de batterie installés dans les données de l'utilisateur.
+   *
+   * Les kits embarqués n'y sont pas : le client les connaît déjà. Le typage
+   * s'arrête à `unknown[]` volontairement — c'est `kitDepuisManifeste` qui
+   * valide, parce que ces manifestes viennent de fichiers écrits à la main et
+   * qu'un `Kit[]` déclaré ici serait une promesse que rien ne tient.
+   */
+  async getKits(): Promise<unknown[]> {
+    return this.fetch<unknown[]>('/kits');
   }
 
   // --- Settings ---

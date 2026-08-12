@@ -96,7 +96,10 @@ export function PacksTab({
                 </div>
                 <div className="flex flex-col min-w-0">
                   <span className="text-white/90 text-xs font-medium truncate">{p.name}</span>
-                  <span className="text-[#666688] text-[10px]">{nombre}/12 fichiers</span>
+                  <span className="text-[#666688] text-[10px]">
+                    {nombre} fichier{nombre > 1 ? 's' : ''}
+                    {nombre > 0 && nombre < 12 ? ' · autres tonalités transposées' : ''}
+                  </span>
                 </div>
               </div>
               <button

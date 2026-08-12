@@ -105,6 +105,17 @@ class TestEngineSource:
 
         assert source == f"{settings_override.base_dir.parent}[separation]"
 
+    def test_ajoute_bass_crepe_quand_demande(
+        self, settings_override: Settings, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.delenv(engine.ENGINE_SOURCE_ENV, raising=False)
+        (settings_override.base_dir.parent / "pyproject.toml").write_text("[project]")
+        avec_crepe = settings_override.model_copy(update={"bass_transcriber": "crepe_notes"})
+
+        source = engine.engine_source(avec_crepe)
+
+        assert source == f"{settings_override.base_dir.parent}[separation,bass_crepe]"
+
 
 class TestFindHostPython:
     def test_hors_executable_cest_notre_propre_interpreteur(
@@ -273,6 +284,53 @@ class TestRunChild:
         assert code == 1
         assert "GPU indisponible" in json.loads(capsys.readouterr().out)["error"]
 
+    def test_dispatche_detect_chords(
+        self, avec_moteur_local: None, monkeypatch: pytest.MonkeyPatch, capsys
+    ) -> None:
+        monkeypatch.setattr(
+            "asaph.audio_analyzer.detect_chords",
+            lambda paths, beats: {"chords": [[0.0, 1.0, "C"]]},
+        )
+
+        code = engine._run_child(
+            "detect_chords", {"stem_paths": ["/tmp/a.wav"], "beats": [0.0, 1.0]}
+        )
+
+        assert code == 0
+        assert json.loads(capsys.readouterr().out) == {
+            "result": {"chords": [[0.0, 1.0, "C"]]}
+        }
+
+    def test_dispatche_detect_stem_activity(
+        self, avec_moteur_local: None, monkeypatch: pytest.MonkeyPatch, capsys
+    ) -> None:
+        monkeypatch.setattr(
+            "asaph.audio_analyzer.detect_stem_activity",
+            lambda path, beats: {"active": [[0.0, 1.0]]},
+        )
+
+        code = engine._run_child(
+            "detect_stem_activity", {"stem_path": "/tmp/bass.wav", "beats": [0.0, 1.0]}
+        )
+
+        assert code == 0
+        assert json.loads(capsys.readouterr().out) == {"result": {"active": [[0.0, 1.0]]}}
+
+    def test_dispatche_transcribe_bass_crepe(
+        self, avec_moteur_local: None, monkeypatch: pytest.MonkeyPatch, capsys
+    ) -> None:
+        monkeypatch.setattr(
+            "asaph.transcriber_bass_crepe.transcribe_bass_crepe",
+            lambda p: {"notes": [[0.5, 0.3, 36, 90]]},
+        )
+
+        code = engine._run_child("transcribe_bass_crepe", {"wav_path": "/tmp/a.wav"})
+
+        assert code == 0
+        assert json.loads(capsys.readouterr().out) == {
+            "result": {"notes": [[0.5, 0.3, 36, 90]]}
+        }
+
     def test_refuse_une_tache_inconnue(
         self, avec_moteur_local: None, capsys
     ) -> None:
@@ -359,6 +417,46 @@ class TestInstall:
 
         assert len(evenements) == 1
         assert "python.org" in evenements[0]["error"]
+
+    async def test_installe_bass_crepe_avant_le_paquet_principal(
+        self, settings_override: Settings, commandes: list[list[str]]
+    ) -> None:
+        _faux_moteur(settings_override, "#!/bin/sh\n")
+        avec_crepe = settings_override.model_copy(update={"bass_transcriber": "crepe_notes"})
+
+        evenements = await self._collecter(avec_crepe)
+
+        assert [e.get("stage") for e in evenements] == [
+            "venv", "bass_crepe", "bass_crepe", "bass_crepe", "download", "download", "done",
+        ]
+        # venv, numpy/Cython, madmom, crepe, puis l'installation principale.
+        assert len(commandes) == 5
+        assert "--no-build-isolation" in commandes[2]
+        assert "madmom" in " ".join(commandes[2])
+        assert "--no-build-isolation" in commandes[3]
+        assert commandes[4][-1].endswith("[separation,bass_crepe]")
+
+    async def test_un_echec_de_bass_crepe_arrete_tout_avant_le_paquet_principal(
+        self, settings_override: Settings, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        appels: list[list[str]] = []
+
+        async def _echoue_sur_madmom(commande, sur_ligne):
+            appels.append(commande)
+            return 1 if "madmom" in " ".join(commande) else 0
+
+        monkeypatch.setattr(engine, "_stream_command", _echoue_sur_madmom)
+        monkeypatch.setattr(engine, "find_host_python", lambda: "/usr/bin/python3")
+        _faux_moteur(settings_override, "#!/bin/sh\n")
+        avec_crepe = settings_override.model_copy(update={"bass_transcriber": "crepe_notes"})
+
+        evenements = await self._collecter(avec_crepe)
+
+        assert "error" in evenements[-1]
+        # venv, numpy/Cython, madmom (échoue) : jamais crepe, jamais l'install principale.
+        assert len(appels) == 3
+        marqueur = capabilities.engine_dir(avec_crepe) / capabilities.ENGINE_READY_MARKER
+        assert not marqueur.exists()
 
     async def test_un_venv_qui_echoue_arrete_tout(
         self, settings_override: Settings, monkeypatch: pytest.MonkeyPatch

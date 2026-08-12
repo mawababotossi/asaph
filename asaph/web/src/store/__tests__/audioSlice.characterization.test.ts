@@ -27,6 +27,7 @@ import { ALL_STEMS, makeSong } from '../../test/factories'
 import * as Tone from '../../test/mocks/tone'
 import type { MockNode, MockParam } from '../../test/mocks/tone'
 import { toneRegistry } from '../../test/mocks/tone'
+import { annoncerMemoire } from '../../test/setup'
 
 // Le store est typé contre le vrai Tone.js ; à l'exécution des tests, l'alias
 // de `vitest.config.ts` y substitue le mock. Ces deux passerelles rendent la
@@ -154,7 +155,7 @@ describe('loadSong', () => {
     expect(midState.currentSongBpm).toBe(74)
     expect(midState.isReady).toBe(false)
 
-    Tone.flushToneLoads()
+    await Tone.drainToneLoads()
     await loading
     expect(store.getState().isReady).toBe(true)
   })
@@ -402,6 +403,59 @@ describe('seek et navigation par section', () => {
 // 4. Mute
 // ---------------------------------------------------------------------------
 
+describe('stems dormants', () => {
+  // Sur une machine à l'étroit, un stem coupé n'est pas décodé au chargement :
+  // ses deux cents mégaoctets ne serviraient à personne. Le démuter est le
+  // moment, et le seul, où aller le chercher se justifie.
+  beforeEach(() => {
+    annoncerMemoire(4)
+  })
+
+  it('laisse dormir la voix coupée par défaut', async () => {
+    await store.getState().loadSong(makeSong())
+    await waitUntilReady(store)
+    await new Promise((r) => setTimeout(r, 20))
+
+    expect(store.getState().stems.vocals.muted).toBe(true)
+    expect(store.getState().pendingStems).toEqual(['vocals'])
+  })
+
+  it('la réveille quand on la démute', async () => {
+    await store.getState().loadSong(makeSong())
+    await waitUntilReady(store)
+    await new Promise((r) => setTimeout(r, 20))
+
+    store.getState().toggleMute('vocals')
+    await waitUntilAllStems(store)
+
+    expect(store.getState().pendingStems).toEqual([])
+    expect(channel('vocals').mute).toBe(false)
+  })
+
+  it('la réveille aussi quand on la met en solo', async () => {
+    await store.getState().loadSong(makeSong())
+    await waitUntilReady(store)
+    await new Promise((r) => setTimeout(r, 20))
+
+    store.getState().toggleSolo('vocals')
+    await waitUntilAllStems(store)
+
+    expect(store.getState().pendingStems).toEqual([])
+  })
+
+  it('ne réveille rien quand on coupe une autre tranche', async () => {
+    await store.getState().loadSong(makeSong())
+    await waitUntilReady(store)
+    await new Promise((r) => setTimeout(r, 20))
+
+    store.getState().toggleMute('drums')
+    await new Promise((r) => setTimeout(r, 20))
+
+    // La voix est toujours coupée : rien ne justifie de la décoder.
+    expect(store.getState().pendingStems).toEqual(['vocals'])
+  })
+})
+
 describe('toggleMute', () => {
   beforeEach(async () => {
     await store.getState().loadSong(makeSong())
@@ -598,7 +652,7 @@ describe('changement de chant', () => {
     const secondLoad = store.getState().loadSong(makeSong({ id: 'rapide', duration: 120 }))
     await flushMicrotasks()
 
-    Tone.flushToneLoads()
+    await Tone.drainToneLoads()
     await Promise.all([firstLoad, secondLoad])
     await waitUntilReady(store)
 

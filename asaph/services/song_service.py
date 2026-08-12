@@ -29,6 +29,7 @@ from .transcode import (
     purge_wavs,
     stem_source,
 )
+from .transcription_service import transcrire_basse, transcrire_batterie
 
 log = logging.getLogger(__name__)
 
@@ -121,6 +122,22 @@ async def process_song(
             # L'original a servi à l'analyse ; on ne le garde pas (~130 Mo par
             # chant). Il se reconstruit par somme des stems quand on en a besoin.
             original_wav.unlink(missing_ok=True)
+
+            # -- Transcriptions --
+            # Ici, et pas après : `compact_stems` purge les WAV, et l'encodage
+            # avec perte déplace les transitoires de quelques millisecondes —
+            # l'ordre de grandeur même qu'on cherche à mesurer. La grille qu'on
+            # vient de détecter donne le score de confiance.
+            #
+            # N'interrompt jamais l'import : un chant sans transcription garde
+            # ses stems audio, c'est-à-dire tout ce qu'il avait.
+            await transcrire_batterie(song_id, output_dir, beatgrid.beats)
+            _verifier_poursuite(should_stop)
+            await transcrire_basse(
+                song_id, output_dir, beatgrid.beats,
+                downbeats=beatgrid.downbeats, duration=metadata["duration"],
+            )
+            _verifier_poursuite(should_stop)
 
             # -- Compression et allègement --
             keep_wav = await read_flag(db, "keep_source_wav", default=False)

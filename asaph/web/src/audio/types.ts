@@ -8,9 +8,9 @@
  * qui s'abonne aux évènements ci-dessous.
  */
 
-import type { StemName, StemState } from '../types'
+import type { ChannelSource, StemName, StemState } from '../types'
 
-export type { StemName, StemState }
+export type { ChannelSource, StemName, StemState }
 
 /** Ce qu'il faut au moteur pour charger un chant, et rien de plus. */
 export interface SongAssets {
@@ -102,3 +102,31 @@ export const SPLICE_FADE_SECONDS = 0.025
 
 /** Niveau considéré comme le silence, en dB. */
 export const SILENCE_DB = -60
+
+/**
+ * La machine a-t-elle de quoi accueillir un décodage d'avance ?
+ *
+ * Tout l'audio d'Asaph vit décodé en mémoire, et le compte est brutal : une
+ * seconde de stéréo 44,1 kHz pèse 353 ko, donc un stem de neuf minutes fait
+ * ~190 Mo et les six d'un chant plus d'un gigaoctet. Trois décisions en
+ * dépendent — le budget du cache de pads, le préchauffage du pad suivant, et
+ * la seconde vague de stems — et elles doivent répondre pareil, sinon on
+ * économise d'un côté ce qu'on dépense de l'autre.
+ *
+ * `deviceMemory` n'est exposé ni par Firefox ni par Safari. Son absence est
+ * traitée comme une machine modeste : c'est le sens dans lequel se tromper
+ * coûte le moins cher.
+ */
+export function machineSpacieuse(): boolean {
+  const memoire = (globalThis.navigator as (Navigator & { deviceMemory?: number }) | undefined)
+    ?.deviceMemory
+  return (memoire ?? 0) >= 8
+}
+
+/**
+ * Caractère de la nappe. Le nom est commun au synthé et au fichier : au synthé
+ * il désigne une forme d'onde et une enveloppe, en granulaire un empilement de
+ * couches. Il vit ici plutôt que dans `PadEngine` pour que `GranularPad` puisse
+ * s'y référer sans que les deux modules s'importent l'un l'autre.
+ */
+export type PadPreset = 'warm' | 'bright' | 'strings'

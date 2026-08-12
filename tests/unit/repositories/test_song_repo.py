@@ -5,7 +5,16 @@ from __future__ import annotations
 import pytest
 
 from asaph.core.errors import SongNotFoundError
-from asaph.models import BandCue, BeatGrid, CueType, Song, SongSection, SongStatus
+from asaph.models import (
+    BandCue,
+    BeatGrid,
+    CueType,
+    LyricBlock,
+    LyricLine,
+    Song,
+    SongSection,
+    SongStatus,
+)
 from asaph.repositories.song_repo import SongRepository
 
 # =============================================================================
@@ -600,3 +609,76 @@ async def test_update_details_preserves_other_fields(song_repo: SongRepository):
     assert retrieved.key == "C#m"
     assert retrieved.duration == 344.9
     assert len(retrieved.stems) == 4
+
+
+# =============================================================================
+# Paroles
+# =============================================================================
+
+
+@pytest.mark.unit
+async def test_paroles_absentes_par_defaut(song_repo: SongRepository):
+    """✅ Un chant sans paroles en a une liste vide, jamais `None`."""
+    song = create_test_song()
+    await song_repo.create(song)
+
+    assert (await song_repo.get_by_id(song.id)).lyrics == []
+
+
+@pytest.mark.unit
+async def test_update_lyrics_conserve_lignes_accords_et_horodatages(
+    song_repo: SongRepository,
+):
+    """✅ Aller-retour JSON complet, y compris les champs facultatifs d'une ligne."""
+    song = create_test_song()
+    await song_repo.create(song)
+
+    await song_repo.update_lyrics(
+        song.id,
+        [
+            LyricBlock(
+                id="b1",
+                label="Refrain",
+                lines=[
+                    LyricLine(text="Amazing grace", chords="C       G", at=12.5),
+                    LyricLine(text="How sweet the sound"),
+                ],
+                section_ids=["s1", "s2"],
+            )
+        ],
+    )
+
+    retrieved = await song_repo.get_by_id(song.id)
+    assert len(retrieved.lyrics) == 1
+    bloc = retrieved.lyrics[0]
+    assert bloc.label == "Refrain"
+    assert bloc.section_ids == ["s1", "s2"]
+    assert bloc.lines[0].chords == "C       G"
+    assert bloc.lines[0].at == 12.5
+    assert bloc.lines[1].chords is None
+
+
+@pytest.mark.unit
+async def test_les_paroles_survivent_a_une_redetection_de_sections(
+    song_repo: SongRepository,
+):
+    """✅ Le texte reste quand les sections qu'il désignait disparaissent.
+
+    C'est la raison d'être du modèle : `sections/redetect` régénère tous les
+    identifiants. Un rattachement rangé côté section partirait avec elles ;
+    ici il devient orphelin, et on répare un lien au lieu de resaisir un chant.
+    """
+    song = create_test_song()
+    await song_repo.create(song)
+    await song_repo.update_lyrics(
+        song.id,
+        [LyricBlock(label="Refrain", lines=[LyricLine(text="Une ligne")], section_ids=["s1"])],
+    )
+
+    await song_repo.update_sections(
+        song.id, [SongSection(id="neuf", label="Refrain", start=0.0, end=30.0)]
+    )
+
+    retrieved = await song_repo.get_by_id(song.id)
+    assert retrieved.lyrics[0].lines[0].text == "Une ligne"
+    assert retrieved.lyrics[0].section_ids == ["s1"]  # orphelin, pas perdu

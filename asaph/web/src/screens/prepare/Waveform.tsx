@@ -1,7 +1,9 @@
-import { useEffect, useRef } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import WaveSurfer from 'wavesurfer.js'
 import { usePlayerStore } from '../../store/playerStore'
-import type { StemName } from '../../types'
+import { blocDeSection, sectionSuivante } from '../../store/songDataSlice'
+import type { SongSection, StemName } from '../../types'
+import { lignesUtiles } from '../play/useLyrics'
 import { SectionTimeline } from './SectionTimeline'
 
 const STEM_COLORS: Record<StemName, { wave: string; progress: string }> = {
@@ -122,18 +124,129 @@ function LoopRegion() {
 
   return (
     <>
-      <div
-        className="absolute top-0 bottom-0 ml-10 pointer-events-none z-[2]"
-        style={{
-          left: `${left}%`,
-          width: `${width}%`,
-          backgroundColor: 'rgba(16, 185, 129, 0.15)',
-        }}
-      />
+      <div className="absolute inset-0 ml-10 pointer-events-none z-[2]">
+        <div
+          className="absolute top-0 bottom-0"
+          style={{
+            left: `${left}%`,
+            width: `${width}%`,
+            backgroundColor: 'rgba(16, 185, 129, 0.15)',
+          }}
+        />
+      </div>
       <div className="absolute top-1 right-3 z-[3] bg-emerald-500/90 text-black text-[10px] font-bold px-2 py-0.5 rounded shadow pointer-events-none">
         Loop {loopCount}/∞
       </div>
     </>
+  )
+}
+
+/** En deçà, une section est trop étroite pour porter un vers : on n'écrit rien. */
+const LARGEUR_LISIBLE = 56
+
+/**
+ * Les paroles posées sur la forme d'onde — la section en cours, et la suivante.
+ *
+ * Deux sections, pas toutes : recouvrir la piste entière de texte la rendrait
+ * illisible comme forme d'onde *et* comme paroles, et le reste du chant n'a
+ * aucune raison d'être lu maintenant. La suivante est là parce que c'est celle
+ * qu'on prépare — plus pâle, pour qu'aucun regard ne s'y trompe.
+ *
+ * Rien n'intercepte le clic : la forme d'onde reste un outil de découpage, et
+ * on continue de piquer une position ou d'armer une section à travers le texte.
+ */
+function LyricsOverlay() {
+  const afficher = usePlayerStore(state => state.settings.lyrics_on_waveform)
+  const sections = usePlayerStore(state => state.currentSongSections)
+  const lyrics = usePlayerStore(state => state.currentSongLyrics)
+  const duration = usePlayerStore(state => state.duration)
+  const activeSectionId = usePlayerStore(state => state.activeSectionId)
+  const queuedSectionId = usePlayerStore(state => state.queuedSectionId)
+
+  const [largeur, setLargeur] = useState(0)
+  const observateur = useRef<ResizeObserver | null>(null)
+
+  // La largeur en pixels, pas seulement en pourcentage : une section de quatre
+  // secondes dans un chant de six minutes fait vingt pixels, et vingt pixels ne
+  // portent pas un vers — ils portent une lettre suivie de points de suspension,
+  // ce qui est pire que rien. Il faut donc mesurer pour savoir se taire.
+  //
+  // Ref-fonction et non `useEffect` : le calque n'existe pas tant que la durée
+  // est inconnue, et un effet dépendant du seul réglage ne se rejouerait pas au
+  // moment où il apparaît. La mesure resterait à zéro, et rien ne s'afficherait
+  // jamais — sur un chargement lent, c'est-à-dire toujours en conditions
+  // réelles.
+  const mesurer = useCallback((noeud: HTMLDivElement | null) => {
+    observateur.current?.disconnect()
+    observateur.current = null
+    if (!noeud) return
+    // La mesure immédiate d'abord, l'observateur ensuite : l'inverse laissait
+    // la première notification se faire écraser par la valeur de départ.
+    setLargeur(noeud.clientWidth)
+    const ro = new ResizeObserver(([entree]) => setLargeur(entree.contentRect.width))
+    ro.observe(noeud)
+    observateur.current = ro
+  }, [])
+
+  if (!afficher || duration <= 0) return null
+
+  const courante = sections.find(s => s.id === activeSectionId) ?? null
+  const suivante = sectionSuivante(sections, activeSectionId, queuedSectionId)
+
+  // Une section bouclée est sa propre suite : elle ne doit pas être peinte deux
+  // fois, sans quoi le fond sombre double et le texte vire au blanc sur noir.
+  const cibles = [
+    { section: courante, courante: true },
+    ...(suivante && suivante.id !== courante?.id ? [{ section: suivante, courante: false }] : []),
+  ].filter((c): c is { section: SongSection; courante: boolean } => c.section !== null)
+
+  return (
+    <div
+      ref={mesurer}
+      data-testid="lyrics-overlay"
+      className="absolute inset-0 ml-10 pointer-events-none z-[2]"
+    >
+      {cibles.map(({ section, courante: estCourante }) => {
+        const lignes = lignesUtiles(blocDeSection(lyrics, section.id)?.lines ?? [])
+        if (lignes.length === 0) return null
+
+        const largeurSection = ((section.end - section.start) / duration) * largeur
+        if (largeurSection < LARGEUR_LISIBLE) return null
+
+        return (
+          <div
+            key={section.id}
+            data-testid={estCourante ? 'paroles-courante' : 'paroles-suivante'}
+            className={`absolute top-0 bottom-0 overflow-hidden flex flex-col justify-center gap-0.5 px-2 ${
+              estCourante ? 'bg-black/55' : 'bg-black/35'
+            }`}
+            style={{
+              left: `${(section.start / duration) * 100}%`,
+              width: `${((section.end - section.start) / duration) * 100}%`,
+            }}
+          >
+            {lignes.map((ligne, rang) => (
+              <p
+                key={rang}
+                // Le texte revient à la ligne plutôt que d'être tronqué : une
+                // section occupe cent pixels de large et trois cents de haut,
+                // donc couper à dix-huit caractères jetait le vers alors que
+                // la place existait juste en dessous.
+                className={`text-[11px] leading-tight break-words ${
+                  estCourante ? 'text-white font-medium' : 'text-white/60'
+                }`}
+                // Le texte est posé sur une forme d'onde de n'importe quelle
+                // couleur : l'ombre est ce qui garantit le contraste quand le
+                // fond sombre ne suffit pas.
+                style={{ textShadow: '0 1px 2px rgba(0,0,0,0.9)' }}
+              >
+                {ligne.text}
+              </p>
+            ))}
+          </div>
+        )
+      })}
+    </div>
   )
 }
 
@@ -308,6 +421,7 @@ export function MultiTrackWaveform() {
 
          {/* Section regions overlay + loop visualization */}
          <SectionRegions />
+         <LyricsOverlay />
          <LoopRegion />
       </div>
     </div>

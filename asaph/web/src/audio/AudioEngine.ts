@@ -15,13 +15,22 @@
 
 import * as Tone from 'tone'
 
+import { BassEngine } from './BassEngine'
+import type { BassLine } from './BassLine'
+import { BASSE_PAR_DEFAUT } from './basses'
+import type { Basse } from './basses'
+import { KitEngine } from './KitEngine'
+import { KIT_PAR_DEFAUT } from './kits'
+import type { Kit } from './kits'
 import { opfsCache } from './OpfsCache'
 import type { CacheUsage, OpfsCache } from './OpfsCache'
 import type { ContexteLike } from './SortieAudio'
 import { StemGraph } from './StemGraph'
 import { LoadAbortedError, loadStemSubset, preferredCodec, stemUrl } from './SongLoader'
-import { PAUSE_FADE_SECONDS, SILENCE_DB, SPLICE_FADE_SECONDS } from './types'
+import type { Transcription } from './Transcription'
+import { PAUSE_FADE_SECONDS, SILENCE_DB, SPLICE_FADE_SECONDS, machineSpacieuse } from './types'
 import type {
+  ChannelSource,
   EngineEvent,
   EnginePayloads,
   EngineState,
@@ -33,6 +42,10 @@ import type {
   StemState,
   Unsubscribe,
 } from './types'
+
+/** Le canal que la batterie transcrite remplace. */
+const CANAL_BATTERIE: StemName = 'drums'
+const CANAL_BASSE: StemName = 'bass'
 
 /** Téléchargements de préchargement menés de front. */
 const PREFETCH_PARALLELE = 3
@@ -74,8 +87,18 @@ export class AudioEngine {
   private currentGraph: StemGraph | null = null
   private currentState: EngineState = 'idle'
   private loading: AbortController | null = null
-  /** Vague tardive en vol. Distincte de `loading` : elle survit à `ready`. */
-  private background: AbortController | null = null
+  /**
+   * Vagues tardives en vol. Distinctes de `loading` : elles survivent à `ready`.
+   *
+   * Un ensemble et non un seul contrôleur : depuis que les stems coupés ne sont
+   * plus décodés d'office, démuter deux tranches coup sur coup lance deux
+   * chargements qui doivent tous deux pouvoir être annulés.
+   */
+  private readonly background = new Set<AbortController>()
+  /** Stems dont une vague est en route. Évite d'en redemander un déjà parti. */
+  private readonly enVol = new Set<StemName>()
+  /** Le chant courant, pour aller chercher un stem resté en attente. */
+  private songId: string | null = null
   private pending: StemName[] = []
   /** Dernier mixage appliqué, à rejouer sur les canaux nés en cours de route. */
   private lastMix: Record<StemName, StemState> | null = null
@@ -85,6 +108,26 @@ export class AudioEngine {
   /** Saut quantifié en attente : où aller, quand, et ce qu'il faut prévenir. */
   private armed: ArmedJump | null = null
   private songDuration = 0
+
+  /**
+   * Le kit de batterie, monté à la première bascule et gardé jusqu'au
+   * changement de chant.
+   *
+   * Il reste monté même quand c'est le stem audio qui joue. Le démonter à
+   * chaque retour économiserait quelques voix silencieuses — une douzaine par
+   * seconde, autant dire rien — et coûterait un remontage à chaque aller-retour,
+   * juste au moment où l'on compare les deux sons à l'oreille. La bascule doit
+   * être instantanée dans les deux sens, c'est tout son intérêt.
+   */
+  private kit: KitEngine | null = null
+  /** La batterie transcrite **dans le temps du contenu**. Source de toute remise à l'échelle. */
+  private drumsBase: Transcription | null = null
+
+  /** La basse échantillonnée. Même cycle de vie que le kit, et pour les mêmes raisons. */
+  private bass: BassEngine | null = null
+  /** La basse transcrite **dans le temps du contenu**. */
+  private bassBase: BassLine | null = null
+  private playbackRate = 1
 
   private readonly listeners: { [E in EngineEvent]: Set<Handler<E>> } = {
     loadprogress: new Set(),
@@ -183,6 +226,7 @@ export class AudioEngine {
 
     const prioritaires = choisirPrioritaires(assets.stems, options)
     const tardifs = assets.stems.filter((name) => !prioritaires.includes(name))
+    this.songId = assets.id
     this.pending = tardifs
     this.lastMix = options.stems
 
@@ -237,9 +281,35 @@ export class AudioEngine {
 
     // Volontairement pas attendue : `load()` a rendu la main, le chant est
     // jouable. Ce qui suit ne fait qu'enrichir un graphe déjà vivant.
-    if (tardifs.length > 0) void this.chargerVagueTardive(assets.id, tardifs, graph, options)
+    //
+    // Mais seulement si la machine a de quoi : ces stems-là sont coupés, donc
+    // personne ne les entend, et un stem décodé pèse ~190 Mo pour un chant de
+    // neuf minutes. Sur une machine modeste on attend qu'on les démute — le
+    // mixer signale déjà les tranches non câblées. Voir `demanderStems`.
+    if (tardifs.length > 0 && machineSpacieuse()) {
+      void this.chargerVagueTardive(assets.id, tardifs, graph)
+    }
 
     return resultat
+  }
+
+  /**
+   * Va chercher des stems restés en attente.
+   *
+   * Appelé quand une tranche coupée redevient audible : c'est le moment, et le
+   * seul, où décoder deux cents mégaoctets se justifie. Sans effet si le stem
+   * est déjà là ou déjà en route.
+   */
+  demanderStems(noms: readonly StemName[]): void {
+    const graph = this.currentGraph
+    if (!graph || !this.songId) return
+
+    const aChercher = noms.filter(
+      (nom) => this.pending.includes(nom) && !this.enVol.has(nom),
+    )
+    if (aChercher.length === 0) return
+
+    void this.chargerVagueTardive(this.songId, aChercher, graph)
   }
 
   /**
@@ -253,10 +323,14 @@ export class AudioEngine {
     songId: string,
     stems: StemName[],
     graph: StemGraph,
-    options: LoadOptions,
   ): Promise<void> {
     const controleur = new AbortController()
-    this.background = controleur
+    this.background.add(controleur)
+    stems.forEach((nom) => this.enVol.add(nom))
+    const finir = () => {
+      this.background.delete(controleur)
+      stems.forEach((nom) => this.enVol.delete(nom))
+    }
 
     let players
     try {
@@ -265,7 +339,7 @@ export class AudioEngine {
         cache: this.cache,
       })
     } catch (erreur) {
-      if (this.background === controleur) this.background = null
+      finir()
       if (!(erreur instanceof LoadAbortedError)) {
         console.warn('Stems tardifs non chargés', erreur)
       }
@@ -276,14 +350,22 @@ export class AudioEngine {
     // et personne d'autre ne libérera ce conteneur.
     if (controleur.signal.aborted || this.currentGraph !== graph) {
       players.dispose()
-      if (this.background === controleur) this.background = null
+      finir()
       return
     }
 
-    this.background = null
+    finir()
+    // Le mixage courant, pas celui du chargement : les canaux qui naissent ici
+    // doivent porter l'état de maintenant.
+    const mixage = this.lastMix
+    if (!mixage) {
+      players.dispose()
+      return
+    }
+
     let branches: StemName[]
     try {
-      branches = graph.attach(players, stems, options.stems)
+      branches = graph.attach(players, stems, mixage)
     } catch (erreur) {
       console.warn('Branchement des stems tardifs impossible', erreur)
       return
@@ -302,10 +384,25 @@ export class AudioEngine {
     this.clearPauseTimer()
     this.clearSpliceTimer()
     this.cancelJump()
-    this.background?.abort()
-    this.background = null
+    this.background.forEach((controleur) => controleur.abort())
+    this.background.clear()
+    this.enVol.clear()
+    this.songId = null
     this.pending = []
     this.lastMix = null
+    // Le kit meurt avec le chant : ses frappes ne veulent rien dire pour le
+    // suivant. Les échantillons, eux, restent décodés dans `kitBuffers`, si
+    // bien que le remonter au chant d'après ne coûtera aucun décodage.
+    this.kit?.dispose()
+    this.kit = null
+    this.drumsBase = null
+    this.bass?.dispose()
+    this.bass = null
+    this.bassBase = null
+    // Le graphe suivant naîtra à vitesse normale : le moteur doit croire la
+    // même chose que lui, sinon les frappes du chant d'après seraient
+    // programmées à l'échelle du chant d'avant.
+    this.playbackRate = 1
     Tone.Transport.stop()
     Tone.Transport.cancel()
     this.currentGraph?.dispose()
@@ -500,11 +597,154 @@ export class AudioEngine {
   }
 
   rampStem(name: StemName, db: number, seconds: number): void {
-    this.currentGraph?.rampStemPlayer(name, db, seconds)
+    this.currentGraph?.rampChannelSource(name, db, seconds)
   }
 
   setPlaybackRate(rate: number): void {
+    this.playbackRate = rate > 0 ? rate : 1
     this.currentGraph?.setPlaybackRate(rate)
+    // Deux effets distincts, et il les faut tous les deux : les frappes se
+    // reprogramment à `t / rate` sur l'horloge du Transport, et l'échantillon
+    // se transpose du même facteur que les stems. Omettre le second laisserait
+    // le kit à sa hauteur d'origine pendant que le reste descend.
+    this.kit?.setPlaybackRate(this.playbackRate)
+    this.reprogrammerLaBatterie()
+    this.bass?.setPlaybackRate(this.playbackRate)
+    this.reprogrammerLaBasse()
+  }
+
+  // -------------------------------------------------------------------------
+  // Batterie rejouée
+  // -------------------------------------------------------------------------
+
+  /** Ce qui sonne sur le canal `drums`. */
+  get drumSource(): ChannelSource {
+    return this.currentGraph?.channelSource(CANAL_BATTERIE) ?? 'audio'
+  }
+
+  /** Le kit monté, s'il l'est. Exposé pour les tests. */
+  get drumKit(): KitEngine | null {
+    return this.kit
+  }
+
+  /**
+   * Fait jouer la batterie transcrite à la place du stem audio.
+   *
+   * `transcription` est dans le temps du contenu ; c'est ici qu'elle est mise à
+   * l'échelle de la vitesse courante, et le moteur la garde pour refaire ce
+   * calcul à chaque changement de tempo.
+   *
+   * Rend faux — sans rien casser — quand le canal `drums` n'est pas câblé :
+   * chant sans batterie, ou stem encore en vol sur une machine modeste. Le
+   * stem audio continue alors de jouer, ce qui est le bon repli.
+   *
+   * @param kitVoulu  kit à monter. Un seul existe pour l'instant.
+   */
+  async enableDrumKit(
+    transcription: Transcription,
+    kitVoulu: Kit = KIT_PAR_DEFAUT,
+  ): Promise<boolean> {
+    const graph = this.currentGraph
+    if (!graph || !graph.channel(CANAL_BATTERIE)) return false
+
+    if (!this.kit) {
+      const monte = await KitEngine.monter(kitVoulu)
+      // Le chant a pu changer pendant le décodage des échantillons : le graphe
+      // visé n'existe plus, et personne d'autre ne libérerait ce moteur.
+      if (this.currentGraph !== graph) {
+        monte.dispose()
+        return false
+      }
+      monte.setPlaybackRate(this.playbackRate)
+      if (!graph.attachAlternate(CANAL_BATTERIE, monte.output)) {
+        monte.dispose()
+        return false
+      }
+      this.kit = monte
+    }
+
+    this.drumsBase = transcription
+    this.reprogrammerLaBatterie()
+    graph.setChannelSource(CANAL_BATTERIE, 'kit')
+    return true
+  }
+
+  /** Rend la parole au stem audio. Sans effet si c'est déjà lui qui joue. */
+  disableDrumKit(): void {
+    this.currentGraph?.setChannelSource(CANAL_BATTERIE, 'audio')
+  }
+
+  /** Reprogramme le kit dans le temps du Transport, à la vitesse courante. */
+  private reprogrammerLaBatterie(): void {
+    if (!this.kit) return
+    this.kit.schedule(this.drumsBase?.withRate(this.playbackRate) ?? null)
+  }
+
+  // -------------------------------------------------------------------------
+  // Basse rejouée
+  // -------------------------------------------------------------------------
+
+  /** Ce qui sonne sur le canal `bass`. */
+  get bassSource(): ChannelSource {
+    return this.currentGraph?.channelSource(CANAL_BASSE) ?? 'audio'
+  }
+
+  /** L'instrument monté, s'il l'est. Exposé pour les tests. */
+  get bassInstrument(): BassEngine | null {
+    return this.bass
+  }
+
+  /**
+   * Fait jouer la basse transcrite à la place du stem audio.
+   *
+   * Copie assumée de `enableDrumKit` : les deux suites d'opérations se
+   * ressemblent, mais les factoriser demanderait de paramétrer le type du
+   * moteur, celui de la transcription et le champ où la ranger — trois
+   * généricités pour économiser une douzaine de lignes, et un endroit de plus
+   * où se tromper de canal.
+   *
+   * Rend faux — sans rien casser — quand le canal `bass` n'est pas câblé, ou
+   * quand aucun échantillon n'a pu être chargé : mieux vaut le stem audio qu'un
+   * canal muet.
+   */
+  async enableBass(
+    ligne: BassLine,
+    instrument: Basse = BASSE_PAR_DEFAUT,
+  ): Promise<boolean> {
+    const graph = this.currentGraph
+    if (!graph || !graph.channel(CANAL_BASSE)) return false
+
+    if (!this.bass) {
+      const monte = await BassEngine.monter(instrument)
+      // Le chant a pu changer pendant le décodage : le graphe visé n'existe
+      // plus, et personne d'autre ne libérerait ce moteur.
+      if (this.currentGraph !== graph || !monte.playable) {
+        monte.dispose()
+        return false
+      }
+      monte.setPlaybackRate(this.playbackRate)
+      if (!graph.attachAlternate(CANAL_BASSE, monte.output)) {
+        monte.dispose()
+        return false
+      }
+      this.bass = monte
+    }
+
+    this.bassBase = ligne
+    this.reprogrammerLaBasse()
+    graph.setChannelSource(CANAL_BASSE, 'kit')
+    return true
+  }
+
+  /** Rend la parole au stem audio. Sans effet si c'est déjà lui qui joue. */
+  disableBass(): void {
+    this.currentGraph?.setChannelSource(CANAL_BASSE, 'audio')
+  }
+
+  /** Reprogramme la basse dans le temps du Transport, à la vitesse courante. */
+  private reprogrammerLaBasse(): void {
+    if (!this.bass) return
+    this.bass.schedule(this.bassBase?.withRate(this.playbackRate) ?? null)
   }
 
   // -------------------------------------------------------------------------

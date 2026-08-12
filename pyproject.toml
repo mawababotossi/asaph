@@ -54,6 +54,17 @@ separation = [
     # ModuleNotFoundError: onnxruntime — au milieu d'une séparation.
     "audio-separator[cpu]>=0.17",
 ]
+# Basse via crepe_notes (CREPE + madmom) : voie optionnelle, en évaluation.
+# TODO(licence): madmom est CC BY-NC-SA, incompatible usage commercial en
+# l'état — voir capabilities.CREPE_BASS_MODULES et docs/transcription.md
+# (~1114-1120, ~452-457, qui documentaient la décision inverse). Cet extra ne
+# s'installe PAS seul via `pip install asaph[bass_crepe]` : `crepe` et
+# `madmom` exigent chacun un `--no-build-isolation` après que `numpy`/`Cython`/
+# `setuptools<81` soient déjà présents — l'ordre d'install réel vit dans
+# `asaph/core/engine.py:install()`.
+bass_crepe = [
+    "crepe-notes[crepe]",
+]
 # Construction de l'exécutable double-clic (packaging/asaph.spec).
 packaging = [
     "pyinstaller>=6.3",
@@ -69,6 +80,10 @@ dev = [
     "pytest-timeout>=2.2",
     "pytest-xdist>=3.5",
     "coverage[toml]>=7.4",
+    # Léger (numpy + mido + six, déjà transitif de `separation` via librosa) :
+    # permet de tester `transcriber_bass_crepe._notes_from_midi` pour de vrai
+    # sans installer toute la pile crepe_notes/madmom/tensorflow.
+    "pretty_midi>=0.2.10",
 ]
 
 [tool.ruff]

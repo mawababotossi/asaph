@@ -21,15 +21,21 @@ class TestDefaultDataDir:
 
         assert package_dir not in default_data_dir().parents
 
-    def test_follows_xdg_on_linux(self, monkeypatch) -> None:
-        monkeypatch.setattr("sys.platform", "linux")
-        monkeypatch.setenv("XDG_DATA_HOME", "/xdg/data")
-
-        assert default_data_dir() == Path("/xdg/data/asaph")
-
-    def test_falls_back_to_local_share_on_linux(self, monkeypatch) -> None:
+    def test_uses_local_share_on_linux(self, monkeypatch) -> None:
         monkeypatch.setattr("sys.platform", "linux")
         monkeypatch.delenv("XDG_DATA_HOME", raising=False)
+
+        assert default_data_dir() == Path.home() / ".local" / "share" / "asaph"
+
+    def test_ignores_xdg_data_home_on_linux(self, monkeypatch) -> None:
+        """Régression : snap et Flatpak réécrivent `XDG_DATA_HOME`.
+
+        Un terminal ouvert depuis VS Code en snap donne
+        `~/snap/code/254/.local/share` : suivre la variable donnait deux
+        bibliothèques distinctes selon la façon de lancer Asaph.
+        """
+        monkeypatch.setattr("sys.platform", "linux")
+        monkeypatch.setenv("XDG_DATA_HOME", str(Path.home() / "snap" / "code" / "254" / ".local" / "share"))
 
         assert default_data_dir() == Path.home() / ".local" / "share" / "asaph"
 

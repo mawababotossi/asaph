@@ -33,6 +33,7 @@ from .routes import (
     engine,
     events,
     health,
+    kits,
     library,
     previews,
     remote,
@@ -154,6 +155,7 @@ app.include_router(previews.router)
 app.include_router(library.router)
 app.include_router(settings_routes.router)
 app.include_router(remote.router)
+app.include_router(kits.router)
 
 
 # ---------------------------------------------------------------------------

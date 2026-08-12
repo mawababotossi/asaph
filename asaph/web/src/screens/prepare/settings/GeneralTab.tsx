@@ -5,8 +5,8 @@
  * onglet et « Audio & pad ». Tout le reste vit sous « Avancé ».
  */
 
-import type { AppSettings, SectionNavMode } from '../../../types'
-import { Field, NumberInput, Select, SectionTitle } from './fields'
+import type { AppSettings, LyricsDisplay, SectionNavMode } from '../../../types'
+import { Field, NumberInput, Select, SectionTitle, Toggle } from './fields'
 
 export type SettingsUpdater = <K extends keyof AppSettings>(
   key: K,
@@ -56,6 +56,32 @@ export function GeneralTab({
             { value: 'next_beat', label: 'Au prochain temps' },
             { value: 'immediate', label: 'Saut immédiat' },
           ]}
+        />
+      </Field>
+
+      <SectionTitle>Paroles</SectionTitle>
+      <Field
+        label="Affichage en scène"
+        hint="Le choix se fait ici, jamais sur l'écran de scène : celui-ci ne gagne aucune bascule. « Texte en grand » n'agit que sur les chants qui ont effectivement des paroles."
+      >
+        <Select
+          value={settings.lyrics_display ?? 'amorces'}
+          onChange={(v) => updateSetting('lyrics_display', v as LyricsDisplay)}
+          options={[
+            { value: 'amorces', label: 'Première ligne sur les pastilles' },
+            { value: 'plein', label: 'Texte en grand' },
+            { value: 'aucune', label: 'Ne rien afficher' },
+          ]}
+        />
+      </Field>
+
+      <Field
+        label="Sur les formes d'onde"
+        hint="Pose le texte de la section en cours et de la suivante par-dessus les pistes, dans PRÉPARER. La forme d'onde reste cliquable à travers."
+      >
+        <Toggle
+          value={settings.lyrics_on_waveform ?? false}
+          onChange={(v) => updateSetting('lyrics_on_waveform', v)}
         />
       </Field>
 

@@ -124,6 +124,19 @@ class TestFichiersPad:
         assert reponse.status_code == 200
         assert reponse.content == PAD_OGG
 
+    def test_laisse_le_navigateur_garder_le_pad(self, client: TestClient) -> None:
+        """Un identifiant de pad désigne toujours le même fichier.
+
+        Un pad pèse une quinzaine de mégaoctets et doit sonner à l'instant où on
+        le demande : revalider avant de le jouer, c'est un aller-retour réseau
+        au moment précis où la nappe doit couvrir un changement de chant.
+        """
+        pad = _deposer_pad(client)
+
+        reponse = client.get(f"/api/settings/pad-files/{pad['id']}/audio")
+
+        assert "immutable" in reponse.headers["cache-control"]
+
     def test_signale_un_fichier_disparu_du_disque(
         self, client: TestClient, settings_override: Settings
     ) -> None:

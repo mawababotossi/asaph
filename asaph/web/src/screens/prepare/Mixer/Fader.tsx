@@ -10,7 +10,7 @@ export function Fader({ value, onChange, color, isMuted = false, ariaLabel }: Fa
   return (
     // L'input natif est invisible (opacity-0) : l'anneau de focus se porte sur
     // le conteneur via has-[:focus-visible].
-    <div className="relative w-8 h-40 md:h-48 flex items-end justify-center group my-1 rounded-sm has-[:focus-visible]:ring-1 has-[:focus-visible]:ring-[#d946ef]">
+    <div className="relative w-8 h-[7.5rem] md:h-36 flex items-end justify-center group my-1 rounded-sm has-[:focus-visible]:ring-1 has-[:focus-visible]:ring-[#d946ef]">
       {/* Flat Trough (the background track) */}
       <div className="absolute inset-x-2.5 inset-y-3 bg-[#2a2a2a] rounded-sm flex items-end justify-center overflow-hidden border border-[#404040]">
         {/* Flat Color Fill */}

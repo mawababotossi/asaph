@@ -19,5 +19,16 @@ export default defineConfig([
       ecmaVersion: 2020,
       globals: globals.browser,
     },
+    rules: {
+      // Un paramètre préfixé d'un tiret bas est un paramètre qu'on déclare
+      // exprès sans s'en servir : une signature imposée par une classe de base,
+      // un rappel dont seul le second argument compte. Le tiret bas est la
+      // façon d'écrire « je sais » ; le signaler quand même transforme la
+      // convention en bruit.
+      '@typescript-eslint/no-unused-vars': [
+        'error',
+        { argsIgnorePattern: '^_', varsIgnorePattern: '^_', caughtErrors: 'none' },
+      ],
+    },
   },
 ])

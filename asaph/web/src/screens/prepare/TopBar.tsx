@@ -105,8 +105,13 @@ export function TopBar() {
     allerSurScene()
   }
 
+  // `h-20` (80 px) et non `h-14` (56 px) : la colonne centrale empile le
+  // transport (40 px), un écart de 6 px et la navigation par sections (24 px),
+  // soit 70 px qui débordaient de la barre. Hauteur fixe plutôt qu'`h-auto`,
+  // car la rangée de sections n'apparaît qu'une fois un chant chargé : une
+  // barre qui grandirait à ce moment-là ferait sauter tout l'écran sous elle.
   return (
-    <header className="bg-[#2a2a2a] border-b border-[#404040] flex items-center justify-between h-14 px-3 shrink-0 select-none">
+    <header className="bg-[#2a2a2a] border-b border-[#404040] flex items-center justify-between h-20 px-3 shrink-0 select-none">
 
       {/* Left : Metrics & Timer & PAD */}
       <div className="flex items-center gap-3 w-1/3">

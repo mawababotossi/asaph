@@ -32,6 +32,19 @@ from ..config import Settings, get_settings
 # de l'import d'un chant.
 SEPARATION_MODULES = ("torch", "demucs", "audio_separator", "librosa", "soundfile")
 
+# TODO(licence): `madmom` (via `crepe_notes`) a ses modèles pré-entraînés sous
+# CC BY-NC-SA — usage non commercial seulement. `docs/transcription.md`
+# (~1114-1120, ~452-457) documentait une décision délibérée d'éviter `madmom`
+# pour cette raison précise. Sa réintroduction ici pour la basse est une
+# exception consciente et temporaire, à trancher avant toute sortie
+# commerciale (branche `market-ready`) — ne pas la lever silencieusement.
+#
+# Capacité distincte de `SEPARATION_MODULES`, jamais fondue dedans : celle-ci
+# est vérifiée globalement pour déléguer *toute* tâche, et y ajouter des
+# modules optionnels ferait déléguer même ce qui n'a rien à voir avec la
+# basse dès que l'extra `bass_crepe` manque.
+CREPE_BASS_MODULES = ("crepe", "madmom", "tensorflow", "pretty_midi")
+
 # Variable posée dans l'environnement du sous-processus moteur. Elle empêche un
 # environnement dédié incomplet de se déléguer le travail à lui-même
 # indéfiniment : voir `asaph.core.engine`.
@@ -66,6 +79,23 @@ def missing_separation_modules() -> list[str]:
 def has_inprocess_engine() -> bool:
     """Vrai si l'interpréteur courant peut séparer lui-même."""
     return not missing_separation_modules()
+
+
+def missing_crepe_bass_modules() -> list[str]:
+    """Modules de la basse via `crepe_notes` absents de l'interpréteur courant."""
+    return [m for m in CREPE_BASS_MODULES if not _importable(m)]
+
+
+def has_crepe_bass_engine() -> bool:
+    """Vrai si l'interpréteur courant peut transcrire la basse via `crepe_notes`.
+
+    Ne vérifie que le process courant, contrairement à `has_separation_engine`
+    qui regarde aussi l'environnement dédié : il n'existe qu'un seul marqueur
+    `.ready`, posé pour l'extra `separation` dans son ensemble, qui ne dit pas
+    si `bass_crepe` a été installé avec. Sans un second marqueur, mieux vaut
+    sous-déclarer que sur-déclarer cette capacité optionnelle.
+    """
+    return not missing_crepe_bass_modules()
 
 
 def engine_dir(settings: Settings | None = None) -> Path:
@@ -140,4 +170,5 @@ def describe(settings: Settings | None = None) -> dict:
         "missing_modules": missing_separation_modules(),
         "engine_dir": str(engine_dir(settings)),
         "ffmpeg": has_ffmpeg(),
+        "bass_crepe": has_crepe_bass_engine(),
     }

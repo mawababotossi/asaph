@@ -37,6 +37,32 @@ def _pick_device() -> str:
     return "cuda" if torch.cuda.is_available() else "cpu"
 
 
+def _build_env(threads: int) -> dict[str, str]:
+    """Environnement des sous-processus de séparation, threads plafonnés.
+
+    Les bibliothèques de calcul sous torch (OpenMP, MKL, OpenBLAS) allouent
+    chacune un espace de travail *par thread* et se calent par défaut sur le
+    nombre de cœurs. Sur une machine modeste, ce parallélisme coûte en mémoire
+    ce qu'il fait gagner en temps, et le pic qui en résulte est précisément ce
+    qui déclenche le tueur OOM du noyau.
+
+    Ces variables doivent être posées avant que l'enfant n'importe torch, d'où
+    le passage par l'environnement plutôt que par `torch.set_num_threads`.
+    """
+    env = os.environ.copy()
+    env["PYTHONWARNINGS"] = "ignore"  # Coupe les UserWarning de torchaudio.
+    env["TORCHAUDIO_USE_BACKEND_DISPATCHER"] = "1"
+    if threads > 0:
+        for variable in (
+            "OMP_NUM_THREADS",
+            "MKL_NUM_THREADS",
+            "OPENBLAS_NUM_THREADS",
+            "NUMEXPR_NUM_THREADS",
+        ):
+            env[variable] = str(threads)
+    return env
+
+
 def separate(
     input_path: Path,
     output_dir: Path,
@@ -116,10 +142,19 @@ def separate(
 
         device = _pick_device()
         log.info("Device initial : %s", device)
-        
-        env = os.environ.copy()
-        env["PYTHONWARNINGS"] = "ignore"  # Suppress UserWarnings from torchaudio
-        
+
+        env = _build_env(settings.stem_threads)
+        # `--segment` découpe l'audio avant de le donner au modèle : c'est le
+        # levier dominant sur le pic mémoire. Sans lui, demucs prend sa tranche
+        # d'entraînement (7,8 s) et atteint 4-5 Go de RSS, ce qu'une machine de
+        # 8 Go ne peut pas absorber. Voir `config.default_stem_segment`.
+        segment_args = ["--segment", str(settings.stem_segment)]
+        log.info(
+            "Budget memoire : segment=%ss, threads=%s",
+            settings.stem_segment,
+            settings.stem_threads,
+        )
+
         generated_stems: list[str] = []
 
         if model_name == "bs_roformer":
@@ -133,6 +168,14 @@ def separate(
 
             # Utiliser l'API Python directe (la CLI avale les erreurs silencieusement)
             from audio_separator.separator import Separator
+
+            # Cette passe-ci tourne dans le processus courant, pas dans un
+            # enfant : l'environnement préparé plus haut ne l'atteint pas et
+            # torch est déjà importé. On le bride donc directement.
+            if settings.stem_threads > 0:
+                import torch
+
+                torch.set_num_threads(settings.stem_threads)
 
             sep = Separator(
                 output_dir=str(roformer_out),
@@ -175,12 +218,12 @@ def separate(
                 "--device", device,
                 "--shifts", str(shifts),
                 "--overlap", str(overlap),
+                *segment_args,
                 str(instrumental_file)  # Source = Instrumental de Roformer !
             ]
-            
+
             log.info("Demucs cmd (Passe 2) : %s", " ".join(cmd))
-            
-            env["TORCHAUDIO_USE_BACKEND_DISPATCHER"] = "1"
+
             result = subprocess.run(cmd, capture_output=True, text=True, env=env, check=False)
             
             if result.returncode != 0 and device == "cuda":
@@ -219,17 +262,17 @@ def separate(
                 "--device", device,
                 "--shifts", str(shifts),
                 "--overlap", str(overlap),
+                *segment_args,
             ]
             if model_name == "htdemucs":
                 cmd.append("--two-stems")
             cmd.append(str(source_wav))
-    
+
             log.info("Demucs cmd : %s", " ".join(cmd))
-    
+
             if on_progress:
                 on_progress(0.15)
-    
-            env["TORCHAUDIO_USE_BACKEND_DISPATCHER"] = "1"
+
             result = subprocess.run(cmd, capture_output=True, text=True, env=env, check=False)
             
             if result.returncode != 0 and device == "cuda":

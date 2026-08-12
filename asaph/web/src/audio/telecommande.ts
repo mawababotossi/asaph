@@ -54,9 +54,21 @@ export function estUneAction(valeur: unknown): valeur is ActionTelecommande {
 /**
  * Ce que le poste principal publie, et que le téléphone affiche.
  *
- * Volontairement pauvre : un titre, une section, quatre bascules. La
- * télécommande n'est pas un second écran de scène — c'est quatre boutons et de
- * quoi savoir qu'on appuie au bon endroit.
+ * Volontairement pauvre : un titre, une section, quatre bascules, et le texte
+ * de la section en cours. Ni la position de lecture ni les niveaux du mixage
+ * n'y figurent — publier la position obligerait à émettre soixante fois par
+ * seconde sur le Wi-Fi de la salle.
+ *
+ * Les paroles sont l'exception assumée, et il faut dire pourquoi. Ce fichier
+ * disait jusqu'au Lot 10 que « la télécommande n'est pas un second écran de
+ * scène ». Ce qui change n'est pas la conception — les quatre touches restent
+ * quatre, à leur taille, à leur place — mais **à qui le téléphone s'adresse** :
+ * il devient aussi l'écran du chanteur ou du choriste, pour qui les paroles
+ * dans la main valent plus qu'un grand écran mal placé dans la salle.
+ *
+ * Le coût réseau est nul : `remoteSlice` compare une empreinte avant d'émettre,
+ * et `paroles` ne change qu'au changement de section. Le nombre de messages
+ * reste exactement celui d'avant.
  */
 export interface EtatPublie {
   chant: string | null
@@ -65,6 +77,8 @@ export interface EtatPublie {
   doux: boolean
   boucle: boolean
   pad: boolean
+  /** Lignes de la section courante. `null` quand le chant n'a pas de paroles. */
+  paroles: string[] | null
 }
 
 export const ETAT_VIDE: EtatPublie = {
@@ -74,4 +88,5 @@ export const ETAT_VIDE: EtatPublie = {
   doux: false,
   boucle: false,
   pad: false,
+  paroles: null,
 }

@@ -102,6 +102,7 @@ function chant(patch: Partial<Song> = {}): Song {
     stems: [],
     sections: [],
     cues: [],
+    lyrics: [],
     beatgrid: null,
     fade_in: 0,
     fade_out: 0,
@@ -264,6 +265,7 @@ describe('fil du poste principal', () => {
       doux: false,
       boucle: false,
       pad: false,
+      paroles: null,
     })
     fermer()
   })
@@ -281,6 +283,85 @@ describe('fil du poste principal', () => {
     expect(dernierFil().envoyes).toHaveLength(apresOuverture)
 
     store.setState({ isPlaying: true })
+    expect(dernierFil().envoyes).toHaveLength(apresOuverture + 1)
+
+    fermer()
+  })
+
+  it('publie les paroles de la section en cours', async () => {
+    store.setState({
+      currentSongSections: [section({ id: 'a', label: 'Refrain' })],
+      activeSectionId: 'a',
+      currentSongLyrics: [
+        {
+          id: 'b1',
+          label: 'Refrain',
+          lines: [
+            { text: 'Tu es le Dieu qui relève', chords: null, at: null },
+            { text: '', chords: null, at: null },
+            { text: 'Celui qui restaure', chords: null, at: null },
+          ],
+          section_ids: ['a'],
+          suppose: false,
+        },
+      ],
+    })
+    const fermer = store.getState().connectRemote()
+    await respirer()
+    dernierFil().ouvrir()
+
+    // Les lignes vides ne traversent pas le fil : elles n'apportent rien à lire
+    // et prendraient de la place sur un écran de téléphone.
+    expect(dernierFil().charges[0].paroles).toEqual([
+      'Tu es le Dieu qui relève',
+      'Celui qui restaure',
+    ])
+    fermer()
+  })
+
+  it('publie null quand la section n’a pas de paroles', async () => {
+    store.setState({
+      currentSongSections: [section({ id: 'a' })],
+      activeSectionId: 'a',
+      currentSongLyrics: [],
+    })
+    const fermer = store.getState().connectRemote()
+    await respirer()
+    dernierFil().ouvrir()
+
+    // `null` et non `[]` : la zone de texte du téléphone disparaît, et la page
+    // redevient exactement celle d'avant les paroles.
+    expect(dernierFil().charges[0].paroles).toBeNull()
+    fermer()
+  })
+
+  it('n’émet aucun message de plus à cause des paroles', async () => {
+    // Le contrat chiffré du Lot 10 : `paroles` ne change qu'au changement de
+    // section, donc le nombre de messages sur le Wi-Fi de la salle est celui
+    // d'avant. C'est ce qui rend l'ajout gratuit, et c'est ce qu'on garde ici.
+    store.setState({
+      currentSongSections: [section({ id: 'a' }), section({ id: 'b', label: 'Pont' })],
+      activeSectionId: 'a',
+      currentSongLyrics: [
+        {
+          id: 'b1',
+          label: 'Couplet',
+          lines: [{ text: 'Une ligne', chords: null, at: 0 }],
+          section_ids: ['a'],
+          suppose: false,
+        },
+      ],
+    })
+    const fermer = store.getState().connectRemote()
+    await respirer()
+    dernierFil().ouvrir()
+    const apresOuverture = dernierFil().envoyes.length
+
+    store.setState({ currentTime: 3 })
+    store.setState({ currentTime: 6 })
+    expect(dernierFil().envoyes).toHaveLength(apresOuverture)
+
+    store.setState({ activeSectionId: 'b' })
     expect(dernierFil().envoyes).toHaveLength(apresOuverture + 1)
 
     fermer()

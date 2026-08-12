@@ -14,12 +14,49 @@ import type { StateCreator } from 'zustand'
 
 import { api } from '../api/client'
 import { BeatGrid } from '../audio/BeatGrid'
-import type { BandCue, BeatGridData, SongSection } from '../types'
+import type { BandCue, BeatGridData, LyricBlock, SongSection } from '../types'
 import type { RootStore } from './playerStore'
+
+/**
+ * Le bloc de paroles qui se chante sur une section donnée.
+ *
+ * Fonction libre plutôt que méthode du store : elle est pure, et les deux
+ * écrans comme les tests l'appellent sans avoir à monter un store.
+ */
+export function blocDeSection(
+  lyrics: LyricBlock[],
+  sectionId: string | null,
+): LyricBlock | null {
+  if (!sectionId) return null
+  return lyrics.find((bloc) => bloc.section_ids.includes(sectionId)) ?? null
+}
+
+/**
+ * La section qui va se jouer après celle en cours.
+ *
+ * Un saut armé fait autorité : c'est justement lui qui rend Asaph non-linéaire,
+ * et annoncer la section d'après dans le temps alors qu'on va sauter ailleurs
+ * serait un mensonge — au pire moment, celui où on se prépare à chanter. Sans
+ * saut armé, la suite est simplement la section suivante dans le temps ; la
+ * dernière n'en a pas.
+ */
+export function sectionSuivante(
+  sections: SongSection[],
+  activeSectionId: string | null,
+  queuedSectionId: string | null,
+): SongSection | null {
+  if (queuedSectionId) {
+    return sections.find((s) => s.id === queuedSectionId) ?? null
+  }
+  const rang = sections.findIndex((s) => s.id === activeSectionId)
+  if (rang < 0) return null
+  return sections[rang + 1] ?? null
+}
 
 export interface SongDataSlice {
   currentSongSections: SongSection[]
   currentSongCues: BandCue[]
+  currentSongLyrics: LyricBlock[]
   cuesEnabled: boolean
 
   /**
@@ -70,11 +107,22 @@ export interface SongDataSlice {
   updateCue: (cueId: string, updates: Partial<BandCue>) => Promise<void>
   deleteCue: (cueId: string) => Promise<void>
   toggleCues: () => void
+
+  /** Pose des paroles sans les enregistrer — chargement d'un chant, ou aperçu d'import. */
+  setLyrics: (lyrics: LyricBlock[]) => void
+  /** Enregistre l'état complet. Optimiste, comme l'édition des sections. */
+  saveLyrics: (lyrics: LyricBlock[]) => Promise<void>
+  /**
+   * Analyse un fichier et renvoie ce que le serveur propose, **sans enregistrer**.
+   * C'est l'éditeur qui décide d'appeler `saveLyrics` ensuite.
+   */
+  importLyrics: (file: File) => Promise<LyricBlock[]>
 }
 
 export const createSongDataSlice: StateCreator<RootStore, [], [], SongDataSlice> = (set, get) => ({
   currentSongSections: [],
   currentSongCues: [],
+  currentSongLyrics: [],
   cuesEnabled: true,
 
   beatGrid: null,
@@ -223,6 +271,33 @@ export const createSongDataSlice: StateCreator<RootStore, [], [], SongDataSlice>
     } catch (e) {
       console.error('Failed to delete cue', e)
     }
+  },
+
+  setLyrics: (lyrics) => set({ currentSongLyrics: lyrics }),
+
+  /**
+   * Optimiste : le texte affiché change tout de suite, la base rattrape.
+   *
+   * `api.updateLyrics` passe par la file hors ligne, donc une saisie faite
+   * pendant que le backend est arrêté n'est pas perdue — elle repart au retour.
+   */
+  saveLyrics: async (lyrics) => {
+    const { currentSongId } = get()
+    if (!currentSongId) return
+
+    set({ currentSongLyrics: lyrics })
+    get().patchSong(currentSongId, { lyrics })
+    try {
+      await api.updateLyrics(currentSongId, lyrics)
+    } catch (e) {
+      console.error('Failed to save lyrics', e)
+    }
+  },
+
+  importLyrics: async (file) => {
+    const { currentSongId } = get()
+    if (!currentSongId) return []
+    return api.importLyrics(currentSongId, file)
   },
 
   /** Couper les repères éteint aussi ce qui est affiché à l'instant. */

@@ -42,6 +42,37 @@ export interface BandCue {
   visual_color: string;
 }
 
+/** Une ligne chantée. Le reste est décoration. */
+export interface LyricLine {
+  text: string;
+  /** Ligne d'accords ChordPro, conservée à l'import. Rien ne l'affiche encore. */
+  chords: string | null;
+  /**
+   * Horodatage absolu en secondes, quand il vient d'un `.lrc`. Sert au
+   * surlignage de la ligne courante ; la navigation, elle, se fait par sections.
+   */
+  at: number | null;
+}
+
+/**
+ * Un bloc de texte, et les sections où on le chante.
+ *
+ * Le sens de la relation est délibéré : un bloc désigne ses sections plutôt que
+ * l'inverse, parce qu'un refrain se chante à plusieurs endroits et ne doit
+ * s'écrire qu'une fois — et parce qu'une redétection de sections doit pouvoir
+ * casser le rattachement sans emporter le texte.
+ */
+export interface LyricBlock {
+  id: string;
+  /** « Couplet 1 », « Refrain ». Distinct du libellé de la section. */
+  label: string;
+  lines: LyricLine[];
+  /** Sections où ce bloc se chante. Vide = pas encore rattaché. */
+  section_ids: string[];
+  /** Vrai quand le rattachement vient d'un pari de l'import, pas d'un choix. */
+  suppose: boolean;
+}
+
 export interface Song {
   id: string;
   title: string;
@@ -52,6 +83,7 @@ export interface Song {
   stems: StemName[];
   sections: SongSection[];
   cues: BandCue[];
+  lyrics: LyricBlock[];
   /** `null` pour un chant importé avant le Lot 5, ou dont la détection a échoué. */
   beatgrid: BeatGridData | null;
   fade_in: number;
@@ -121,6 +153,11 @@ export interface AppSettings {
   pad_fade_in_speed: number;     // seconds
   pad_fade_out_speed: number;    // seconds
   pad_auto_transition: boolean;
+  /**
+   * Le pad tient tout le culte : la lecture ne l'efface plus, il suit la
+   * tonalité des chants et ne s'arrête qu'au bouton PAD.
+   */
+  pad_continuous: boolean;
   default_pad_preset: 'warm' | 'bright' | 'strings';
   default_pad_volume: number;    // 0-100
   crossfade_duration: number;    // seconds, shared by dynamic presets / setlist transitions
@@ -142,8 +179,28 @@ export interface AppSettings {
   // Pad source
   pad_source: 'synth' | string;  // 'synth' or pad_file id
 
+  /** Identifiant du kit de batterie rejouée — voir `audio/kits.ts`. */
+  drum_kit: string;
+  bass_instrument: string;
+  /**
+   * Méthode de transcription de la basse. `crepe_notes` est expérimental et
+   * plus coûteux en calcul ; sans le composant serveur installé, l'import se
+   * replie automatiquement sur `pyin`, sans erreur visible.
+   */
+  bass_transcriber: 'pyin' | 'crepe_notes';
+
   // Navigation
   section_nav_mode: SectionNavMode;  // default: 'finish_first'
+
+  // Paroles
+  lyrics_display: LyricsDisplay;     // default: 'amorces'
+  /**
+   * Superpose les paroles aux formes d'onde, dans PRÉPARER — sur la seule
+   * section en cours et celle qui suit. Faux par défaut : la forme d'onde est
+   * d'abord un outil de découpage, et on ne recouvre pas un outil sans le
+   * demander.
+   */
+  lyrics_on_waveform: boolean;       // default: false
 
   // Chargement
   preload_mode: PreloadMode;         // default: 'auto'
@@ -165,6 +222,21 @@ export interface AppSettings {
  */
 export type PreloadMode = 'auto' | 'complet' | 'suivant' | 'desactive';
 
+/**
+ * Ce que l'écran JOUER fait des paroles.
+ *
+ * Le choix se prend le samedi soir, dans PRÉPARER : l'écran de scène ne gagne
+ * aucune bascule, aucun menu, aucun appui long. C'est le principe P2 — ce qui
+ * demande de la réflexion ne vit pas là où l'on joue.
+ *
+ * - `amorces` : chaque pastille de section porte sa première ligne. On navigue
+ *   par les mots qu'on va chanter plutôt que par « COUPLET 2 ».
+ * - `plein` : le texte de la section courante en grand, au-dessus des pastilles
+ *   réduites à leur libellé. Pour un chant qu'on ne connaît pas par cœur.
+ * - `aucune` : la grille d'avant le Lot 10, à l'identique.
+ */
+export type LyricsDisplay = 'amorces' | 'plein' | 'aucune';
+
 // Types worship (Feature 3)
 export type LoopMode = 'section' | 'custom' | 'off';
 export type WorshipMode = 'normal' | 'prayer';
@@ -184,6 +256,78 @@ export type DynamicPreset = 'full' | 'soft' | null;
  * grille exploitable : mieux vaut un saut brut qu'un saut qui n'arrive pas.
  */
 export type SectionNavMode = 'immediate' | 'next_beat' | 'next_bar' | 'finish_first';
+
+// --- Transcriptions ---
+
+/** Ce qu'une transcription décrit. Une par canal transcriptible. */
+export type TranscriptionKind = 'drums' | 'bass' | 'chords' | 'melody';
+
+/**
+ * Ce que l'inventaire annonce, sans les données.
+ *
+ * Une batterie transcrite pèse deux à trois mille frappes ; savoir qu'elle
+ * existe et à quel point s'y fier n'a aucune raison de coûter ce poids-là. Le
+ * mixeur lit ce résumé au chargement du chant, et ne va chercher les frappes
+ * que si on bascule effectivement dessus.
+ */
+export interface TranscriptionSummary {
+  kind: TranscriptionKind;
+  /** 0 à 1. `null` quand elle n'est pas mesurable, faute de grille rythmique. */
+  confidence: number | null;
+  source: 'auto' | 'manual';
+}
+
+/**
+ * Une batterie transcrite, telle que le serveur la sérialise.
+ *
+ * Des tuples et non des objets nommés : sur trois mille frappes, les clés
+ * répétées tripleraient le poids du JSON. `hits` est `[instant, index dans
+ * pieces, vélocité 1-127]`, et les instants sont dans le **temps du contenu**,
+ * à vitesse 1 — la conversion vers le temps du Transport est le travail de
+ * `Transcription.withRate`, et d'elle seule.
+ */
+export interface DrumsData {
+  pieces: string[];
+  hits: [number, number, number][];
+}
+
+/**
+ * Une basse transcrite, telle que le serveur la sérialise.
+ *
+ * `notes` est `[instant, durée, note MIDI, vélocité 1-127]`, mêmes tuples et
+ * même échelle de temps que la batterie : le temps du contenu, à vitesse 1.
+ *
+ * Une **durée** et non un instant de relâchement : c'est ce qui distingue une
+ * note d'une frappe. Une frappe a un son propre qui s'éteint tout seul ; une
+ * corde de basse sonne tant qu'on ne l'étouffe pas, et l'étouffement fait partie
+ * du jeu qu'on rejoue.
+ */
+export interface BassData {
+  notes: [number, number, number, number][];
+}
+
+/** Une transcription complète, telle que la rend `GET .../transcriptions/{kind}`. */
+export interface TranscriptionPayload {
+  song_id: string;
+  kind: TranscriptionKind;
+  /** Le format dépend de la nature. Voir `DrumsData` pour la batterie. */
+  data: unknown;
+  confidence: number | null;
+  source: 'auto' | 'manual';
+  created_at: string;
+}
+
+/**
+ * Ce qui sonne sur un canal de mixage.
+ *
+ * Deux sources pour un même canal, jamais deux canaux : le kit se branche sur
+ * le `PanVol` de `drums`, si bien que le fader, le solo, la coupure et les
+ * presets d'ambiance continuent sans une ligne de plus, et l'écran de scène ne
+ * gagne aucune commande. La basse échantillonnée se branche de la même façon
+ * sur `bass` — d'où un type commun, et non un `'kit' | 'bass'` qui obligerait
+ * `StemGraph` à savoir quel instrument il transporte.
+ */
+export type ChannelSource = 'audio' | 'kit';
 
 /** Grille rythmique d'un chant, telle que le serveur la sérialise. */
 export interface BeatGridData {

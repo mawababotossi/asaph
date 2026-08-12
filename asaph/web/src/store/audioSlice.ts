@@ -118,8 +118,13 @@ export interface AudioSlice {
  */
 function modeEffectif(mode: PreloadMode): Exclude<PreloadMode, 'auto'> {
   if (mode !== 'auto') return mode
+  return grosseMachine() ? 'complet' : 'suivant'
+}
+
+/** Assez de mémoire pour se permettre un décodage d'avance. Voir ci-dessus. */
+function grosseMachine(): boolean {
   const memoire = (navigator as Navigator & { deviceMemory?: number }).deviceMemory
-  return (memoire ?? 0) >= 8 ? 'complet' : 'suivant'
+  return (memoire ?? 0) >= 8
 }
 
 /** Vocals muté par défaut : le worship leader chante lui-même. */
@@ -162,6 +167,23 @@ export const createAudioSlice: StateCreator<RootStore, [], [], AudioSlice> = (se
   const refléterMixage = (): void => {
     engine.applyMix(get().stems)
     get()._triggerMixerSave()
+  }
+
+  /**
+   * Réclame les stems qu'on vient de rendre audibles.
+   *
+   * Sur une machine modeste, un stem coupé n'est pas décodé au chargement : ses
+   * deux cents mégaoctets n'auraient servi à personne. Le démuter — ou mettre
+   * une autre tranche en solo, ce qui revient à couper celle-ci — est le moment
+   * où il faut aller le chercher. Sans effet quand il est déjà là.
+   */
+  const reclamerLesStemsAudibles = (): void => {
+    const { stems, pendingStems } = get()
+    if (pendingStems.length === 0) return
+    const auSolo = Object.values(stems).some((stem) => stem.solo)
+    engine.demanderStems(
+      pendingStems.filter((nom) => (auSolo ? stems[nom].solo : !stems[nom].muted)),
+    )
   }
 
   return {
@@ -296,10 +318,19 @@ export const createAudioSlice: StateCreator<RootStore, [], [], AudioSlice> = (se
       if (state.isPlaying) {
         set({ isPlaying: false })
         engine.pause()
+        // Le pad s'efface pendant la lecture ; à la pause, il redevient ce qui
+        // tient la salle. Sans ce rappel, une pause survenue au milieu de la
+        // descente laisse une nappe allumée dans l'interface et muette dans la
+        // salle : le garde-fou de `fadeOutPad` annule la destruction, pas la
+        // rampe déjà lancée.
+        get().restorePadLevel(state.settings?.pad_fade_in_speed ?? 2)
         return
       }
 
-      if (state.padAutoTransition && state.padEnabled) {
+      // Le pad continu ne s'efface jamais de lui-même : il tient sous les stems
+      // et ne s'arrête qu'au bouton PAD. C'est la façon dont on se sert d'une
+      // nappe pendant un culte entier, plutôt que chant par chant.
+      if (state.padAutoTransition && state.padEnabled && !state.settings?.pad_continuous) {
         state.fadeOutPad(state.settings?.pad_fade_out_speed ?? 4, () => get().isPlaying)
       }
 
@@ -340,6 +371,7 @@ export const createAudioSlice: StateCreator<RootStore, [], [], AudioSlice> = (se
         },
       }))
       refléterMixage()
+      reclamerLesStemsAudibles()
     },
 
     toggleSolo: (stemName) => {
@@ -350,6 +382,7 @@ export const createAudioSlice: StateCreator<RootStore, [], [], AudioSlice> = (se
         },
       }))
       refléterMixage()
+      reclamerLesStemsAudibles()
     },
 
     recalculateMutes: () => engine.applyMix(get().stems),
@@ -544,11 +577,23 @@ export const createAudioSlice: StateCreator<RootStore, [], [], AudioSlice> = (se
      */
     prefetchNextSong: (currentSongId) => {
       const etat = get()
-      if (modeEffectif(etat.settings?.preload_mode ?? 'auto') === 'desactive') return
-
       const index = etat.songs.findIndex((s) => s.id === currentSongId)
       const suivant = index >= 0 ? etat.songs[index + 1] : undefined
-      if (!suivant?.stems?.length || suivant.status !== 'ready') return
+      if (!suivant) return
+
+      // Le pad du chant d'après est décodé ici même : c'est le moment où l'on
+      // sait quelle tonalité vient, et le seul où l'on a du temps devant soi.
+      //
+      // Mais un pad décodé pèse ~230 Mo, et celui-ci s'ajoute à celui qui joue,
+      // aux six stems du chant courant et à ceux qu'on précharge : sur une
+      // machine modeste, c'est ce cumul qui fait tomber l'onglet. On s'en prive
+      // donc en dessous de 8 Go — la nappe démarre de toute façon à l'instant
+      // du clic sur le pad déjà décodé, puis rejoint la bonne tonalité ; le
+      // préchauffage ne fait qu'épargner ce rattrapage, il n'en dépend pas.
+      if (grosseMachine()) etat.warmPadFiles([suivant.key])
+
+      if (modeEffectif(etat.settings?.preload_mode ?? 'auto') === 'desactive') return
+      if (!suivant.stems?.length || suivant.status !== 'ready') return
 
       void engine
         .prefetch([{ id: suivant.id, stems: suivant.stems as StemName[], duration: suivant.duration }])
@@ -561,9 +606,14 @@ export const createAudioSlice: StateCreator<RootStore, [], [], AudioSlice> = (se
       const state = get()
       const songId = song.id
 
-      if (state.padEnabled) {
-        void state.stopPad()
-      }
+      // Le pad **n'est pas coupé** : c'est lui qui couvre le passage d'un chant
+      // à l'autre, et il ne peut pas le couvrir s'il s'arrête à l'instant même
+      // où le trou s'ouvre. Il était jusqu'ici arrêté net — `stopAll()`, sans le
+      // moindre fondu — puis relancé de zéro quelques lignes plus bas : le
+      // fichier était retéléchargé, redécodé, et la nappe rentrait en retard
+      // après avoir claqué à la sortie. Il reste maintenant en place et se
+      // recale sur la nouvelle tonalité juste après, en glissant ou par fondu
+      // enchaîné selon l'écart.
 
       // Métadonnées publiées tout de suite : le pad doit pouvoir démarrer dans
       // la bonne tonalité sans attendre le décodage des stems.
@@ -575,6 +625,7 @@ export const createAudioSlice: StateCreator<RootStore, [], [], AudioSlice> = (se
         currentSongArtist: song.artist || 'Inconnu',
         currentSongSections: song.sections || [],
         currentSongCues: song.cues || [],
+        currentSongLyrics: song.lyrics || [],
         queuedSectionId: null,
         jumpAt: null,
         beatsUntilJump: null,
@@ -586,8 +637,23 @@ export const createAudioSlice: StateCreator<RootStore, [], [], AudioSlice> = (se
       // que le premier saut soit possible, et elle ne dépend d'aucun décodage.
       get().setBeatGrid(song.beatgrid ?? null)
 
+      // L'inventaire des transcriptions part tout de suite et n'est pas
+      // attendu : il ne décide que de l'affichage d'une bascule sur la tranche
+      // de mixage, et faire patienter le chargement du chant pour cela serait
+      // hors de proportion. Il remet aussi à plat ce qui restait du chant
+      // précédent, ce qui doit arriver que la requête aboutisse ou non.
+      void get().loadTranscriptions(songId)
+
       // Le pad démarre avant l'arrêt des stems : c'est lui qui comble le trou.
-      if (state.padAutoTransition && state.isReady) {
+      // S'il tourne déjà, on le laisse tourner et on le recale — le relancer
+      // reviendrait à reconstruire le graphe, donc à couper le son qu'on
+      // cherche précisément à ne pas interrompre.
+      if (state.padEnabled) {
+        // Le niveau d'abord, la tonalité ensuite : un fondu enchaîné impose son
+        // propre départ, et le rappel de niveau l'effacerait s'il venait après.
+        get().restorePadLevel()
+        get().syncPadToSongKey(song.key)
+      } else if (state.padAutoTransition && state.isReady) {
         void get().startPad()
       }
 
@@ -648,7 +714,9 @@ export const createAudioSlice: StateCreator<RootStore, [], [], AudioSlice> = (se
           upcomingSectionId: null,
         })
 
-        get().syncPadToSongKey(song.key)
+        // La tonalité du pad a déjà été recalée avant le chargement des stems,
+        // là où elle sert : attendre le décodage pour le faire, c'était laisser
+        // la nappe dans l'ancienne tonalité pendant tout ce temps.
         engine.applyMix(get().stems)
 
         if (get().autoplay && !get().isPlaying) {

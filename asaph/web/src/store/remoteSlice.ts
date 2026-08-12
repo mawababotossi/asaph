@@ -26,6 +26,7 @@ import type { ActionTelecommande, EtatPublie } from '../audio/telecommande'
 import { api } from '../api/client'
 import { chantVoisin, sectionVoisine } from './navigation'
 import type { RootStore } from './playerStore'
+import { blocDeSection } from './songDataSlice'
 
 export interface RemoteSlice {
   /** État du fil vers le relais, côté poste principal. */
@@ -92,14 +93,20 @@ function lireMappings(brut: string): Record<SignatureMidi, ActionTelecommande> {
 }
 
 /**
- * L'état que le téléphone affiche : un titre, une section, quatre bascules.
+ * L'état que le téléphone affiche : un titre, une section, quatre bascules, et
+ * les paroles de la section en cours.
  *
  * Ni la position dans le chant ni les niveaux du mixage n'y figurent. Publier
  * la position obligerait à émettre soixante fois par seconde sur le Wi-Fi de la
  * salle, pour une information qu'on lit sur le grand écran.
+ *
+ * Les paroles, elles, ne coûtent rien de plus : elles ne changent qu'au
+ * changement de section, et `publier` compare une empreinte avant d'émettre.
  */
 function photographier(state: RootStore): EtatPublie {
   const section = state.currentSongSections.find((s) => s.id === state.activeSectionId)
+  const bloc = blocDeSection(state.currentSongLyrics, state.activeSectionId)
+  const lignes = bloc?.lines.map((ligne) => ligne.text).filter((texte) => texte.trim()) ?? []
   return {
     chant: state.currentSongTitle || null,
     section: section?.label ?? null,
@@ -107,6 +114,7 @@ function photographier(state: RootStore): EtatPublie {
     doux: state.activePreset === 'soft',
     boucle: state.isLooping,
     pad: state.padEnabled,
+    paroles: lignes.length > 0 ? lignes : null,
   }
 }
 

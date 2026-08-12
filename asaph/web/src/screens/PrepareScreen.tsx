@@ -11,7 +11,9 @@ import { Loader2, Music } from 'lucide-react'
 import { usePlayerStore } from '../store/playerStore'
 import { CueEditor } from './prepare/CueEditor'
 import { CueNotification } from './prepare/CueNotification'
+import { TranscriptionEditorPanel } from './prepare/editor/TranscriptionEditorPanel'
 import { Library } from './prepare/Library'
+import { LyricsEditor } from './prepare/LyricsEditor'
 import { Mixer } from './prepare/Mixer'
 import { SetlistBar } from './prepare/SetlistBar'
 import { TopBar } from './prepare/TopBar'
@@ -31,6 +33,7 @@ export function PrepareScreen() {
       }`}
     >
       <CueNotification />
+      <TranscriptionEditorPanel />
       <TopBar />
 
       {activeTab === 'library' && (
@@ -77,6 +80,7 @@ export function PrepareScreen() {
             )}
           </div>
 
+          <LyricsEditor />
           <CueEditor />
           <Mixer />
         </main>

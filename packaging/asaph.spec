@@ -19,6 +19,7 @@ Construction :
     pyinstaller packaging/asaph.spec --noconfirm
 """
 
+import sys
 from pathlib import Path
 
 from PyInstaller.utils.hooks import collect_submodules
@@ -45,18 +46,27 @@ datas = [(str(WEB_DIST), "asaph/web/dist")]
 if WHEELS.is_dir() and any(WHEELS.glob("asaph-*.whl")):
     datas.append((str(WHEELS), "asaph/wheels"))
 
+# --- Les migrations, telles que le migrateur les nommera ---------------------
+# Importé plutôt que recopié : c'est la seule façon que la recette de build ne
+# prenne pas silencieusement du retard sur le schéma.
+sys.path.insert(0, str(ROOT))
+from asaph.db.migrator import _MIGRATION_MODULES as _MIGRATIONS  # noqa: E402
+
+if not _MIGRATIONS:
+    raise SystemExit("Aucune migration trouvée : le migrateur a-t-il changé de forme ?")
+
 # --- Imports invisibles à l'analyse statique ---------------------------------
 hiddenimports = [
     # `migrator.py` importe ces modules depuis une liste de chaînes : rien dans
     # le code ne les référence, et sans eux le serveur meurt au démarrage sur
     # la première migration.
-    "asaph.db.migrations.v001_initial",
-    "asaph.db.migrations.v002_settings_and_pad_files",
-    "asaph.db.migrations.v003_pad_packs",
-    "asaph.db.migrations.v004_band_cues",
-    "asaph.db.migrations.v005_beatgrid",
-    "asaph.db.migrations.v006_job_queue",
-    "asaph.db.migrations.v007_job_kind",
+    #
+    # La liste est **lue chez le migrateur**, pas recopiée ici. Elle l'a été,
+    # et la v008 a été oubliée : le binaire se construisait sans une plainte et
+    # mourait au premier lancement sur `ModuleNotFoundError`. Une duplication
+    # qu'aucun test ne garde finit toujours par diverger — celle-ci ne peut
+    # plus, puisqu'il n'y en a plus qu'une.
+    *_MIGRATIONS,
     # Importés dans le corps des fonctions (découplage de la pile ML) : leur
     # code doit être embarqué même si leurs dépendances, elles, ne le sont pas.
     "asaph.audio_analyzer",
