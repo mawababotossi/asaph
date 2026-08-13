@@ -307,13 +307,17 @@ export interface TranscriptionSummary {
  *
  * Des tuples et non des objets nommés : sur trois mille frappes, les clés
  * répétées tripleraient le poids du JSON. `hits` est `[instant, index dans
- * pieces, vélocité 1-127]`, et les instants sont dans le **temps du contenu**,
- * à vitesse 1 — la conversion vers le temps du Transport est le travail de
- * `Transcription.withRate`, et d'elle seule.
+ * pieces, vélocité 1-127, confiance 0-1 ?]`, et les instants sont dans le
+ * **temps du contenu**, à vitesse 1 — la conversion vers le temps du Transport
+ * est le travail de `Transcription.withRate`, et d'elle seule.
+ *
+ * Le quatrième élément est optionnel : seule la détection par sous-stems le
+ * produit, et une frappe corrigée à la main n'en porte plus — le doute d'une
+ * machine n'a pas de sens sur un geste humain.
  */
 export interface DrumsData {
   pieces: string[];
-  hits: [number, number, number][];
+  hits: [number, number, number, number?][];
 }
 
 /**
@@ -334,8 +338,10 @@ export interface ChordsData {
 /**
  * Une basse transcrite, telle que le serveur la sérialise.
  *
- * `notes` est `[instant, durée, note MIDI, vélocité 1-127]`, mêmes tuples et
- * même échelle de temps que la batterie : le temps du contenu, à vitesse 1.
+ * `notes` est `[instant, durée, note MIDI, vélocité 1-127, confiance 0-1 ?]`,
+ * mêmes tuples et même échelle de temps que la batterie : le temps du contenu,
+ * à vitesse 1. Le cinquième élément est optionnel, comme le quatrième des
+ * frappes : seule la voie crepe_notes le produit.
  *
  * Une **durée** et non un instant de relâchement : c'est ce qui distingue une
  * note d'une frappe. Une frappe a un son propre qui s'éteint tout seul ; une
@@ -343,7 +349,7 @@ export interface ChordsData {
  * du jeu qu'on rejoue.
  */
 export interface BassData {
-  notes: [number, number, number, number][];
+  notes: [number, number, number, number, number?][];
 }
 
 /** Une transcription complète, telle que la rend `GET .../transcriptions/{kind}`. */

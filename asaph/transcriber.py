@@ -1134,20 +1134,28 @@ def _assembler_notes(brutes, sr: int, np) -> list[list]:
 # --- Assemblage ---------------------------------------------------------------
 
 
-def _assembler(brutes: list[tuple[int, int, float]], sr: int, librosa, np) -> list[list]:
+def _assembler(brutes: list[tuple], sr: int, librosa, np) -> list[list]:
     """Ordonne les frappes, leur donne une vélocité, les met au format du JSON.
 
     La vélocité se décide ici et pas à la détection : elle demande de connaître
     la dynamique de chaque pièce sur le chant entier, donc d'avoir tout vu.
+
+    Deux voies passent par ici avec deux formes de frappe : la voie par bandes
+    donne `(trame, pièce, niveau)`, la voie par sous-stems y ajoute une
+    confiance qu'elle seule sait mesurer. Le dépaquetage tolère les deux, et
+    ce qui entre en plus ressort en plus — le hit fait alors quatre éléments.
+    Jamais de mélange dans un même appel : chaque voie fabrique toutes ses
+    frappes de la même forme, donc `sorted` ne compare que des longueurs
+    égales.
     """
     references: dict[int, float] = {}
-    for piece in {p for _, p, _ in brutes}:
-        niveaux = [n for _, p, n in brutes if p == piece]
+    for piece in {p for _, p, *_ in brutes}:
+        niveaux = [n for _, p, n, *_ in brutes if p == piece]
         references[piece] = float(np.percentile(niveaux, _CENTILE_VELOCITE)) or 1.0
 
     hits: list[list] = []
-    for trame, piece, niveau in sorted(brutes):
+    for trame, piece, niveau, *reste in sorted(brutes):
         instant = float(librosa.frames_to_time(trame, sr=sr, hop_length=_HOP))
         velocite = round(127 * niveau / references[piece])
-        hits.append([round(instant, 4), piece, max(1, min(127, velocite))])
+        hits.append([round(instant, 4), piece, max(1, min(127, velocite)), *reste])
     return hits

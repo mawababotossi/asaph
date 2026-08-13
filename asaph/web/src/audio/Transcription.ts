@@ -36,10 +36,42 @@ export interface DrumHit {
   readonly piece: string
   /** 1 à 127, comme une vélocité MIDI. */
   readonly velocity: number
+  /**
+   * 0 à 1 : à quel point la détection croyait à cette frappe. Absente sur une
+   * frappe posée ou retouchée à la main — le doute d'une machine n'a pas de
+   * sens sur un geste humain, et c'est ce qui éteint le marquage de l'éditeur
+   * dès qu'on a tranché à l'oreille.
+   */
+  readonly confidence?: number
+}
+
+/**
+ * La même frappe, délestée du doute de la détection.
+ *
+ * Appelée par tout ce qui retouche une frappe existante (`withVelocity`,
+ * `moved`, `withBarCopied`) : l'utilisateur vient de trancher, la case n'a
+ * plus à porter de liseré d'incertitude.
+ */
+function confirmee(hit: DrumHit): DrumHit {
+  if (hit.confidence === undefined) return hit
+  const { confidence: _doute, ...reste } = hit
+  return reste
 }
 
 /** Vélocité maximale, et diviseur pour passer en gain 0-1. */
 export const VELOCITE_MAX = 127
+
+/**
+ * En dessous de quelle confiance une frappe ou une note mérite le liseré de
+ * doute dans l'éditeur.
+ *
+ * Seuil PROVISOIRE, posé sur du raisonnement et non sur une mesure — même
+ * doctrine que les seuils des filtres de détection côté serveur : c'est en
+ * corrigeant de vrais chants qu'on saura s'il marque trop ou trop peu. Il vit
+ * ici plutôt que dans les grilles pour n'exister qu'une fois : deux grilles
+ * qui douteraient à des seuils différents seraient une énigme, pas une aide.
+ */
+export const CONFIANCE_DOUTEUSE = 0.5
 
 export class Transcription {
   readonly hits: readonly DrumHit[]
@@ -86,14 +118,23 @@ export class Transcription {
       if (!Number.isFinite(time) || time < 0) continue
       if (!Number.isInteger(index) || index < 0 || index >= pieces.length) continue
       if (!Number.isFinite(velocity)) continue
-      hits.push({
+      const frappe: DrumHit = {
         time,
         piece: pieces[index],
         // Une vélocité nulle est une frappe qu'on n'entendrait pas ; une
         // vélocité au-delà de 127 saturerait. Le serveur borne déjà, mais
         // cette classe est aussi le point d'entrée d'une correction manuelle.
         velocity: Math.min(VELOCITE_MAX, Math.max(1, Math.round(velocity))),
-      })
+      }
+      // Quatrième élément optionnel : la confiance de la détection. Un tuple
+      // à trois éléments reste légitime — correction manuelle, ancienne
+      // détection, voie par bandes — et vaut « rien à signaler ».
+      const doute = brut.length >= 4 && Number.isFinite(brut[3]) ? brut[3] : undefined
+      hits.push(
+        doute === undefined
+          ? frappe
+          : { ...frappe, confidence: Math.min(1, Math.max(0, doute)) },
+      )
     }
     if (hits.length === 0) return null
 
@@ -193,12 +234,12 @@ export class Transcription {
    * déjà la vélocité, il n'y a rien à borner de plus ici.
    */
   withVelocity(hit: DrumHit, velocity: number): Transcription {
-    return this.withoutHit(hit).withHit({ ...hit, velocity })
+    return this.withoutHit(hit).withHit({ ...confirmee(hit), velocity })
   }
 
   /** Déplace une frappe dans le temps. Équivalent à un retrait suivi d'un ajout. */
   moved(hit: DrumHit, newTime: number): Transcription {
-    return this.withoutHit(hit).withHit({ ...hit, time: Math.max(0, newTime) })
+    return this.withoutHit(hit).withHit({ ...confirmee(hit), time: Math.max(0, newTime) })
   }
 
   /**
@@ -233,7 +274,9 @@ export class Transcription {
       ...this.hits
         .filter((hit) => hit.time >= debutSource && hit.time < finSource)
         .map((hit) => ({
-          ...hit,
+          // Le collage est un geste : les copies naissent confirmées, même si
+          // l'original de la mesure source garde, lui, son doute.
+          ...confirmee(hit),
           time: debutCible + ((hit.time - debutSource) / dureeSource) * dureeCible,
         })),
     ].sort((a, b) => a.time - b.time)
@@ -249,13 +292,21 @@ export class Transcription {
    * toute frappe n'a pas de raison de continuer à occuper un index, et une
    * pièce nouvellement frappée doit en recevoir un. Les index de `hits` sont
    * donc toujours cohérents avec le `pieces` qui les accompagne.
+   *
+   * La confiance repart avec la frappe qui en porte une : sans cet
+   * aller-retour, le premier enregistrement éteindrait tous les liserés de
+   * doute, y compris sur les frappes qu'on n'a pas encore écoutées.
    */
   toDrumsData(): DrumsData {
     const pieces = this.pieces
     const index = new Map(pieces.map((piece, i) => [piece, i]))
     return {
       pieces,
-      hits: this.hits.map((hit) => [hit.time, index.get(hit.piece)!, hit.velocity]),
+      hits: this.hits.map((hit) =>
+        hit.confidence === undefined
+          ? [hit.time, index.get(hit.piece)!, hit.velocity]
+          : [hit.time, index.get(hit.piece)!, hit.velocity, hit.confidence],
+      ),
     }
   }
 }

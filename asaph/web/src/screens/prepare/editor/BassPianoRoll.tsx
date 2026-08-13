@@ -28,7 +28,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 
 import type { BassLine, BassNote } from '../../../audio/BassLine'
-import { VELOCITE_MAX } from '../../../audio/Transcription'
+import { CONFIANCE_DOUTEUSE, VELOCITE_MAX } from '../../../audio/Transcription'
 import { BandeDesMesures } from './BandeDesMesures'
 import { nearestStep, stepsInRange } from './bars'
 
@@ -42,6 +42,15 @@ const OCTAVE = 12
 /** Opacité d'une case, de la nuance la plus faible à la plus forte. */
 function opacitePour(velocity: number): number {
   return 0.35 + 0.65 * (velocity / VELOCITE_MAX)
+}
+
+/**
+ * La détection doutait-elle de cette note ? Même liseré blanc en pointillés
+ * que sur la grille de batterie, même seuil, même extinction au premier
+ * geste — voir `douteuse` dans `DrumStepGrid`.
+ */
+function douteuse(note: BassNote | undefined): boolean {
+  return note?.confidence !== undefined && note.confidence < CONFIANCE_DOUTEUSE
 }
 /** Mi grave d'une basse à quatre cordes — voir `BassNote.midi`. Repli sans étendue connue. */
 const MIDI_PAR_DEFAUT = 28
@@ -255,13 +264,15 @@ export function BassPianoRoll({
                             transposer(note, e.key === 'PageUp' ? 1 : -1)
                           }}
                           data-note={note ? `${iMesure}:${midi}:${index}` : undefined}
-                          aria-label={`${nomNote(midi)}, mesure ${firstBarNumber + iMesure}, pas ${index + 1}${note ? `, jouée à ${note.velocity} — cliquer pour retirer, molette pour doser, Alt+molette pour l’octave` : ', vide — cliquer pour ajouter'}`}
+                          aria-label={`${nomNote(midi)}, mesure ${firstBarNumber + iMesure}, pas ${index + 1}${note ? `, jouée à ${note.velocity}${douteuse(note) ? ', détection incertaine' : ''} — cliquer pour retirer, molette pour doser, Alt+molette pour l’octave` : ', vide — cliquer pour ajouter'}`}
                           aria-keyshortcuts={note ? 'PageUp PageDown' : undefined}
                           aria-pressed={note !== undefined}
                           style={note ? { opacity: opacitePour(note.velocity) } : undefined}
                           className={`h-5 w-full rounded-[3px] border transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-emerald-400 ${
                             note
-                              ? 'bg-emerald-500 border-emerald-400 hover:bg-emerald-400'
+                              ? douteuse(note)
+                                ? 'bg-emerald-500 border-dashed border-white/80 hover:bg-emerald-400'
+                                : 'bg-emerald-500 border-emerald-400 hover:bg-emerald-400'
                               : index % 4 === 0
                                 ? 'bg-[#20202d] border-white/10 hover:bg-[#2a2a3a]'
                                 : 'bg-[#18181f] border-white/5 hover:bg-[#242430]'

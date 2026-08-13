@@ -30,6 +30,21 @@ export interface BassNote {
   readonly midi: number
   /** 1 à 127, comme une vélocité MIDI. */
   readonly velocity: number
+  /**
+   * 0 à 1 : à quel point la détection croyait à cette note. Absente sur une
+   * note posée ou retouchée à la main — même règle que `DrumHit.confidence`.
+   */
+  readonly confidence?: number
+}
+
+/**
+ * La même note, délestée du doute de la détection. Même rôle que `confirmee`
+ * dans `Transcription` : retoucher une note, c'est trancher à sa place.
+ */
+function confirmee(note: BassNote): BassNote {
+  if (note.confidence === undefined) return note
+  const { confidence: _doute, ...reste } = note
+  return reste
 }
 
 /**
@@ -81,12 +96,21 @@ export class BassLine {
       // vaut perdre la note que réclamer au sampler une hauteur qui n'existe pas.
       if (!Number.isFinite(midi) || midi < 0 || midi > 127) continue
       if (!Number.isFinite(velocity)) continue
-      notes.push({
+      const note: BassNote = {
         time,
         duration,
         midi: Math.round(midi),
         velocity: Math.min(VELOCITE_MAX, Math.max(1, Math.round(velocity))),
-      })
+      }
+      // Cinquième élément optionnel : la confiance de la détection. Un tuple
+      // à quatre éléments — voie pyin, correction manuelle — vaut « rien à
+      // signaler ».
+      const doute = brut.length >= 5 && Number.isFinite(brut[4]) ? brut[4] : undefined
+      notes.push(
+        doute === undefined
+          ? note
+          : { ...note, confidence: Math.min(1, Math.max(0, doute)) },
+      )
     }
     if (notes.length === 0) return null
 
@@ -179,13 +203,13 @@ export class BassLine {
    * quels — voir `Transcription.withVelocity`.
    */
   withVelocity(note: BassNote, velocity: number): BassLine {
-    return this.withoutNote(note).withNote({ ...note, velocity })
+    return this.withoutNote(note).withNote({ ...confirmee(note), velocity })
   }
 
   /** Déplace une note dans le temps et/ou en hauteur. Retrait suivi d'un ajout. */
   moved(note: BassNote, newTime: number, newMidi: number = note.midi): BassLine {
     return this.withoutNote(note).withNote({
-      ...note,
+      ...confirmee(note),
       time: Math.max(0, newTime),
       midi: newMidi,
     })
@@ -211,7 +235,8 @@ export class BassLine {
       ...this.notes
         .filter((note) => note.time >= debutSource && note.time < finSource)
         .map((note) => ({
-          ...note,
+          // Le collage est un geste : les copies naissent confirmées.
+          ...confirmee(note),
           time: debutCible + (note.time - debutSource) * rapport,
           duration: Math.max(DUREE_MINIMALE, note.duration * rapport),
         })),
@@ -220,10 +245,20 @@ export class BassLine {
     return new BassLine(notes, this.confidence, 'manual')
   }
 
-  /** Sérialise vers la forme attendue par `PUT .../transcriptions/bass`. */
+  /**
+   * Sérialise vers la forme attendue par `PUT .../transcriptions/bass`.
+   *
+   * La confiance repart avec la note qui en porte une, pour la même raison que
+   * `Transcription.toDrumsData` : enregistrer ne doit pas éteindre les liserés
+   * de doute des notes qu'on n'a pas encore écoutées.
+   */
   toBassData(): BassData {
     return {
-      notes: this.notes.map((note) => [note.time, note.duration, note.midi, note.velocity]),
+      notes: this.notes.map((note) =>
+        note.confidence === undefined
+          ? [note.time, note.duration, note.midi, note.velocity]
+          : [note.time, note.duration, note.midi, note.velocity, note.confidence],
+      ),
     }
   }
 }

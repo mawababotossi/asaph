@@ -370,3 +370,92 @@ describe('édition', () => {
     expect(apres.toDrumsData().pieces).toEqual(['kick'])
   })
 })
+
+/**
+ * La confiance par frappe : ce que la détection croyait de chaque coup.
+ *
+ * Quatrième élément **optionnel** du tuple — seule la détection par sous-stems
+ * le produit. Deux règles font tout l'intérêt de la chose : elle survit à
+ * l'aller-retour serveur (sinon le premier enregistrement éteindrait les
+ * liserés des frappes pas encore écoutées), et elle meurt au premier geste
+ * humain (le doute d'une machine n'a pas de sens sur une décision prise).
+ */
+describe('confiance par frappe', () => {
+  function avecDoute(): Transcription {
+    return Transcription.fromDrums(
+      makeDrumsTranscription({
+        data: { pieces: ['kick', 'tom'], hits: [[0, 0, 100], [1, 1, 40, 0.2], [2, 0, 90, 0.9]] },
+      }),
+    )!
+  }
+
+  it('lit le quatrième élément quand il est là, rien quand il manque', () => {
+    const t = avecDoute()
+
+    expect(t.hits[0].confidence).toBeUndefined()
+    expect(t.hits[1].confidence).toBe(0.2)
+    expect(t.hits[2].confidence).toBe(0.9)
+  })
+
+  it('borne la confiance dans [0, 1] et ignore ce qui n’est pas un nombre', () => {
+    const t = Transcription.fromDrums(
+      makeDrumsTranscription({
+        data: {
+          pieces: ['kick'],
+          hits: [[0, 0, 90, -1], [1, 0, 90, 7], [2, 0, 90, 'sûr' as unknown as number]],
+        },
+      }),
+    )!
+
+    expect(t.hits[0].confidence).toBe(0)
+    expect(t.hits[1].confidence).toBe(1)
+    expect(t.hits[2].confidence).toBeUndefined()
+  })
+
+  it('repart telle quelle dans la sérialisation, absente où elle l’était', () => {
+    // Sans cet aller-retour, enregistrer une page corrigée éteindrait les
+    // liserés de doute de toutes les pages qu'on n'a pas encore écoutées.
+    expect(avecDoute().toDrumsData().hits).toEqual([
+      [0, 0, 100],
+      [1, 1, 40, 0.2],
+      [2, 0, 90, 0.9],
+    ])
+  })
+
+  it('meurt quand on dose la force à la main', () => {
+    const t = avecDoute()
+
+    const apres = t.withVelocity(t.hits[1], 80)
+
+    const retouchee = apres.hits.find((h) => h.time === 1)!
+    expect(retouchee.confidence).toBeUndefined()
+    expect(retouchee.velocity).toBe(80)
+  })
+
+  it('meurt quand on déplace la frappe', () => {
+    const t = avecDoute()
+
+    const apres = t.moved(t.hits[1], 1.5)
+
+    expect(apres.hits.find((h) => h.time === 1.5)!.confidence).toBeUndefined()
+  })
+
+  it('meurt sur les copies d’un collage, mais pas sur la mesure source', () => {
+    const t = Transcription.fromDrums(
+      makeDrumsTranscription({
+        data: { pieces: ['kick'], hits: [[0.5, 0, 90, 0.3]] },
+      }),
+    )!
+
+    const apres = t.withBarCopied([0, 2], [2, 4])
+
+    expect(apres.hits.find((h) => h.time === 0.5)!.confidence).toBe(0.3)
+    expect(apres.hits.find((h) => h.time === 2.5)!.confidence).toBeUndefined()
+  })
+
+  it('survit à un changement de vitesse — ce n’est pas une correction', () => {
+    const t = avecDoute().withRate(2)
+
+    expect(t.hits[1].confidence).toBe(0.2)
+  })
+})

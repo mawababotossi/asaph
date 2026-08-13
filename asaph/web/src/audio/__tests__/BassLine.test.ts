@@ -279,3 +279,59 @@ describe('édition', () => {
     })
   })
 })
+
+/**
+ * La confiance par note — cinquième élément optionnel, produit par la voie
+ * crepe_notes seulement. Mêmes deux règles que côté batterie : elle survit à
+ * l'aller-retour serveur, elle meurt au premier geste humain.
+ */
+describe('confiance par note', () => {
+  function avecDoute(): BassLine {
+    return BassLine.from(
+      makeBassTranscription({
+        data: { notes: [[0, 0.4, 28, 90], [1, 0.4, 31, 40, 0.15], [2, 0.4, 33, 80, 0.95]] },
+      }),
+    )!
+  }
+
+  it('lit le cinquième élément quand il est là, rien quand il manque', () => {
+    const b = avecDoute()
+
+    expect(b.notes[0].confidence).toBeUndefined()
+    expect(b.notes[1].confidence).toBe(0.15)
+    expect(b.notes[2].confidence).toBe(0.95)
+  })
+
+  it('borne la confiance dans [0, 1]', () => {
+    const b = BassLine.from(
+      makeBassTranscription({ data: { notes: [[0, 0.4, 28, 90, -2], [1, 0.4, 31, 90, 5]] } }),
+    )!
+
+    expect(b.notes[0].confidence).toBe(0)
+    expect(b.notes[1].confidence).toBe(1)
+  })
+
+  it('repart telle quelle dans la sérialisation, absente où elle l’était', () => {
+    expect(avecDoute().toBassData().notes).toEqual([
+      [0, 0.4, 28, 90],
+      [1, 0.4, 31, 40, 0.15],
+      [2, 0.4, 33, 80, 0.95],
+    ])
+  })
+
+  it('meurt quand on dose la force, quand on déplace, et sur les copies d’un collage', () => {
+    const b = avecDoute()
+
+    expect(b.withVelocity(b.notes[1], 70).notes[1].confidence).toBeUndefined()
+    expect(b.moved(b.notes[1], 1.5).notes[1].confidence).toBeUndefined()
+
+    const collee = b.withBarCopied([0, 3], [10, 13])
+    expect(collee.notes.find((n) => n.time === 11)!.confidence).toBeUndefined()
+    // La mesure source, elle, garde son doute : on n'a rien tranché chez elle.
+    expect(collee.notes.find((n) => n.time === 1)!.confidence).toBe(0.15)
+  })
+
+  it('survit à un changement de vitesse — ce n’est pas une correction', () => {
+    expect(avecDoute().withRate(2).notes[1].confidence).toBe(0.15)
+  })
+})

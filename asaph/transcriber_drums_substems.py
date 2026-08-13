@@ -137,14 +137,44 @@ _ATTENTE = max(1, round(0.040 * _ANA / _HOP))
 _FENETRE = max(1, round(0.030 * _ANA / _HOP))
 _PLANCHER = 0.05
 
+#: Part d'énergie à partir de laquelle une frappe ne fait plus douter.
+#:
+#: Le doute existe déjà dans la détection : `part`, l'énergie de la fenêtre
+#: rapportée à l'étalon du sous-stem, comparée au plancher. Une frappe qui
+#: passe `_PLANCHER` de justesse est exactement celle dont on doute ; une
+#: frappe qui le dépasse largement est sûre. La confiance est la position
+#: entre ces deux repères, linéaire et bornée à [0, 1]. Quatre fois le
+#: plancher : au-delà, le résidu de séparation n'atteint jamais ce niveau
+#: sur les sous-stems mesurés, donc douter encore n'apprendrait rien.
+#:
+#: Seuil PROVISOIRE, posé sur ce raisonnement et pas sur une mesure — même
+#: doctrine que `_CHARLEY_VETO_RATIO` : il attend d'être jugé sur des chants
+#: réels, en regardant quelles frappes douteuses l'oreille confirme.
+_CONFIANCE_PLEINE = 0.20
+
+
+def _confiance(part: float) -> float:
+    """Confiance d'une frappe depuis sa part d'énergie, dans [0, 1].
+
+    Le calcul se fait sur la part, indépendamment de la pièce : l'étalon est
+    propre à chaque sous-stem, donc la part est déjà relative à la pièce.
+    Arrondie à 2 décimales — c'est le grain du JSON stocké, pas celui de la
+    mesure.
+    """
+    return round(
+        min(max((part - _PLANCHER) / (_CONFIANCE_PLEINE - _PLANCHER), 0.0), 1.0), 2
+    )
+
 
 def transcribe_drums_substems(source: Path) -> dict:
     """Transcrit un stem de batterie via ses sous-stems `drumsep`.
 
-    Retourne `{"pieces": [...], "hits": [[instant, index de pièce, vélocité]]}`,
-    même contrat que `transcriber.transcribe_drums`. Ne lève jamais : moteur
-    absent, poids introuvables ou séparation échouée rendent des frappes vides,
-    et le dispatcher retombe alors sur l'analyse par bandes.
+    Retourne `{"pieces": [...], "hits": [[instant, index de pièce, vélocité,
+    confiance]]}` — le contrat de `transcriber.transcribe_drums`, plus une
+    confiance dans [0, 1] que la voie par bandes ne sait pas donner (voir
+    `_CONFIANCE_PLEINE`). Ne lève jamais : moteur absent, poids introuvables
+    ou séparation échouée rendent des frappes vides, et le dispatcher retombe
+    alors sur l'analyse par bandes.
     """
     from .core import engine
 
@@ -265,12 +295,14 @@ def _transcrire_sous_stems(sous_stems: dict[str, Path]) -> dict:
 
     vide = {"pieces": list(DRUM_PIECES), "hits": []}
 
-    brutes: list[tuple[int, int, float]] = []
+    brutes: list[tuple[int, int, float, float]] = []
     trames_kick: list[int] = []
     # La caisse claire garde son niveau : le veto de charleston compare des
     # forces, pas seulement des instants.
     frappes_snare: list[tuple[int, float]] = []
-    charlestons: list[tuple[int, float]] = []
+    # La charleston garde aussi sa part : son veto se prononce plus tard, et
+    # la confiance des retenues se calcule à ce moment-là.
+    charlestons: list[tuple[int, float, float]] = []
     vetos_tom = 0
 
     ordre = [nom for nom in _ORDRE_DETECTION if nom in sous_stems]
@@ -287,7 +319,7 @@ def _transcrire_sous_stems(sous_stems: dict[str, Path]) -> dict:
             continue
 
         index = DRUM_PIECES.index(piece)
-        for trame, niveau in _frappes(y, librosa, np):
+        for trame, niveau, part in _frappes(y, librosa, np):
             if piece == "kick":
                 trames_kick.append(trame)
             elif piece == "snare":
@@ -299,9 +331,9 @@ def _transcrire_sous_stems(sous_stems: dict[str, Path]) -> dict:
                 vetos_tom += 1
                 continue
             elif piece == "hihat":
-                charlestons.append((trame, niveau))
+                charlestons.append((trame, niveau, part))
                 continue
-            brutes.append((trame, index, niveau))
+            brutes.append((trame, index, niveau, _confiance(part)))
 
     retenues = _charlestons_retenues(charlestons, frappes_snare, coincidence, np)
     brutes += retenues
@@ -323,29 +355,33 @@ def _transcrire_sous_stems(sous_stems: dict[str, Path]) -> dict:
 
 
 def _charlestons_retenues(
-    charlestons: list[tuple[int, float]],
+    charlestons: list[tuple[int, float, float]],
     frappes_snare: list[tuple[int, float]],
     coincidence: int,
     np,
-) -> list[tuple[int, int, float]]:
+) -> list[tuple[int, int, float, float]]:
     """Écarte les charlestons qui sont du résidu de caisse claire.
 
     Le veto ne peut pas se prononcer au fil de l'eau : « faible » se mesure
     contre la médiane des charlestons du chant, qui n'existe qu'une fois le
     sous-stem entier détecté. D'où ce second passage, et l'ordre de détection
     qui met `platillos` en dernier.
+
+    Le veto se juge sur les NIVEAUX BRUTS, comparables d'un sous-stem à
+    l'autre — jamais sur la part, qui ne sert ici qu'à donner sa confiance à
+    la frappe retenue.
     """
     if not charlestons:
         return []
 
     index = DRUM_PIECES.index("hihat")
-    plancher = _CHARLEY_FAIBLE * float(np.median([n for _, n in charlestons]))
+    plancher = _CHARLEY_FAIBLE * float(np.median([n for _, n, _ in charlestons]))
 
     # Les trois conditions ensemble, jamais la coïncidence seule : sur ce
     # répertoire, le charley double la caisse claire à chaque temps 2 et 4.
     return [
-        (trame, index, niveau)
-        for trame, niveau in charlestons
+        (trame, index, niveau, _confiance(part))
+        for trame, niveau, part in charlestons
         if niveau >= plancher
         or not any(
             abs(trame - t) <= coincidence and force >= _CHARLEY_VETO_RATIO * niveau
@@ -354,14 +390,18 @@ def _charlestons_retenues(
     ]
 
 
-def _frappes(y, librosa, np) -> list[tuple[int, float]]:
-    """Attaques d'un sous-stem : (trame, niveau), niveau prêt pour `_assembler`.
+def _frappes(y, librosa, np) -> list[tuple[int, float, float]]:
+    """Attaques d'un sous-stem : (trame, niveau, part), niveau prêt pour
+    `_assembler`.
 
     C'est la détection du prélèvement de kit, à l'identique : enveloppe
     d'attaque sur le spectrogramme mel, pics à seuil adaptatif, plancher de
     validité rapporté à ce que le sous-stem atteint de mieux. Une seule pièce
     par fichier — tout ce que la voie par bandes devait arbitrer a déjà été
     tranché par la séparation.
+
+    La part sort avec la frappe parce qu'elle porte le doute : c'est d'elle
+    que `_confiance` se calcule, une fois la frappe retenue.
     """
     mel = librosa.feature.melspectrogram(
         y=y, sr=_ANA, n_fft=1024, hop_length=_HOP, n_mels=128, fmax=_ANA / 2
@@ -383,12 +423,12 @@ def _frappes(y, librosa, np) -> list[tuple[int, float]]:
     pics = pics[(pics >= 0) & (pics < force.size)]
 
     etalon = max(float(np.percentile(energie, 99.9)), 1e-12)
-    retenues: list[tuple[int, float]] = []
+    retenues: list[tuple[int, float, float]] = []
     for trame in pics:
         trame = int(trame)
         part = float(energie[trame:trame + _FENETRE].mean()) / etalon
         if part < _PLANCHER:
             continue
         niveau = float(np.sqrt(energie[trame:trame + _FENETRE].max()))
-        retenues.append((trame, niveau))
+        retenues.append((trame, niveau, part))
     return retenues

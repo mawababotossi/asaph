@@ -507,3 +507,80 @@ describe('la page suit la lecture', () => {
     expect(mesuresAffichees()).toEqual(['Mesure 5', 'Mesure 6', 'Mesure 7', 'Mesure 8'])
   })
 })
+
+/**
+ * Le liseré de doute : les cases dont la détection n'était pas sûre.
+ *
+ * L'intérêt de tout le chantier tient dans ces tests : l'œil doit aller droit
+ * aux endroits où la machine hésitait, au lieu de balayer tout le chant. On
+ * vérifie donc que le doute se voit (classe et nom accessible), qu'il se
+ * compte dans la légende — sur la transcription entière, pas la page — et
+ * qu'il ne s'invente pas sur les transcriptions qui n'en portent pas.
+ */
+describe('le liseré de doute', () => {
+  /** Une grosse caisse sûre à 0 s, une douteuse à 2 s (mesure 2). */
+  function batterieAvecDoute(): Transcription {
+    return Transcription.fromDrums(
+      makeDrumsTranscription({
+        data: { pieces: ['kick'], hits: [[0, 0, 100], [2, 0, 60, 0.2]] },
+      }),
+    )!
+  }
+
+  it('marque la case douteuse, en pointillés et dans son nom accessible', () => {
+    armer({ drumsWorking: batterieAvecDoute() })
+    render(<TranscriptionEditorPanel />)
+
+    const douteuse = screen.getByRole('button', { name: /détection incertaine/ })
+    expect(douteuse.className).toContain('border-dashed')
+    expect(douteuse).toHaveAccessibleName(/Grosse caisse, mesure 2/)
+  })
+
+  it('ne marque pas la frappe dont la détection était sûre', () => {
+    armer({ drumsWorking: batterieAvecDoute() })
+    render(<TranscriptionEditorPanel />)
+
+    const sure = casesDeLaGrosseCaisse()[0]
+    expect(sure).toHaveAttribute('aria-pressed', 'true')
+    expect(sure.className).not.toContain('border-dashed')
+  })
+
+  it('annonce le compte des doutes sur la transcription entière, pas la page', () => {
+    // La seconde frappe douteuse est à 9 s : page suivante. La légende doit la
+    // compter quand même — elle dit s'il reste des endroits à écouter plus loin.
+    armer({
+      drumsWorking: Transcription.fromDrums(
+        makeDrumsTranscription({
+          data: { pieces: ['kick'], hits: [[0, 0, 100], [2, 0, 60, 0.2], [9, 0, 50, 0.1]] },
+        }),
+      ),
+    })
+    render(<TranscriptionEditorPanel />)
+
+    expect(screen.getByText(/2 cases en pointillés/)).toBeInTheDocument()
+  })
+
+  it('ne dit rien du tout sur une transcription sans confiance par frappe', () => {
+    // Ancienne détection, correction manuelle : aucun doute à montrer,
+    // donc pas de légende — le silence est l'état normal, pas une anomalie.
+    render(<TranscriptionEditorPanel />)
+
+    expect(screen.queryByText(/pointillés/)).not.toBeInTheDocument()
+  })
+
+  it('marque aussi les notes de basse douteuses', () => {
+    armer({
+      editingKind: 'bass',
+      bassWorking: BassLine.from(
+        makeBassTranscription({
+          data: { notes: [[0, 0.45, 28, 100], [1, 0.45, 31, 40, 0.15]] },
+        }),
+      ),
+    })
+    render(<TranscriptionEditorPanel />)
+
+    const douteuse = screen.getByRole('button', { name: /détection incertaine/ })
+    expect(douteuse.className).toContain('border-dashed')
+    expect(screen.getByText(/1 case en pointillés/)).toBeInTheDocument()
+  })
+})

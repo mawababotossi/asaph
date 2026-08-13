@@ -24,6 +24,9 @@ from asaph.transcriber import DRUM_PIECES, transcribe_drums
 from asaph.transcriber_drums_substems import (
     SHA256,
     SIGNATURE,
+    _CONFIANCE_PLEINE,
+    _PLANCHER,
+    _confiance,
     _poids,
     _transcrire_sous_stems,
     transcribe_drums_substems,
@@ -313,12 +316,25 @@ class TestTranscrireSousStems:
         assert hits == sorted(hits, key=lambda h: h[0])
 
     def test_le_format_est_celui_du_json_stocke(self, sous_stems) -> None:
+        # Quatre éléments, pas trois : cette voie est la seule à savoir dire
+        # de quelles frappes elle doute, et la confiance voyage dans le hit.
         chemins, _ = sous_stems
 
         resultat = _transcrire_sous_stems(chemins)
 
         assert resultat["pieces"] == list(DRUM_PIECES)
-        assert all(len(h) == 3 for h in resultat["hits"])
+        assert all(len(h) == 4 for h in resultat["hits"])
+
+    def test_les_confiances_tiennent_dans_leur_domaine(self, sous_stems) -> None:
+        # Le domaine [0, 1] et l'arrondi à 2 décimales sont le contrat du JSON
+        # stocké : le frontend les affiche tels quels, sans re-normaliser.
+        chemins, _ = sous_stems
+
+        hits = _transcrire_sous_stems(chemins)["hits"]
+
+        assert hits
+        assert all(0.0 <= h[3] <= 1.0 for h in hits)
+        assert all(h[3] == round(h[3], 2) for h in hits)
 
     def test_un_sous_stem_absent_ne_coute_que_sa_piece(self, sous_stems) -> None:
         chemins, attendus = sous_stems
@@ -342,6 +358,41 @@ class TestTranscrireSousStems:
         resultat = _transcrire_sous_stems(chemins)
 
         assert resultat == {"pieces": list(DRUM_PIECES), "hits": []}
+
+
+class TestConfiance:
+    """La confiance d'une frappe est sa position entre le plancher et
+    `_CONFIANCE_PLEINE`, linéaire et bornée.
+
+    Le signal du doute existait déjà : la part d'énergie qui décide de retenir
+    la frappe. Une frappe qui passe le plancher de justesse est exactement
+    celle dont on doute ; ces tests figent la conversion, pour que régler le
+    seuil — il est provisoire — reste un acte sur une constante, pas sur une
+    formule.
+    """
+
+    def test_au_plancher_le_doute_est_entier(self) -> None:
+        # La frappe qui passe tout juste est celle qu'on serait le moins
+        # surpris de voir contester à l'oreille.
+        assert _confiance(_PLANCHER) == 0.0
+
+    def test_a_la_part_pleine_le_doute_est_leve(self) -> None:
+        assert _confiance(_CONFIANCE_PLEINE) == 1.0
+
+    def test_au_dela_de_la_part_pleine_rien_ne_deborde(self) -> None:
+        # Une frappe écrasante n'est pas « plus que sûre » : le domaine est
+        # [0, 1], et le frontend le prend au mot.
+        assert _confiance(0.9) == 1.0
+
+    def test_entre_les_deux_la_confiance_est_lineaire(self) -> None:
+        milieu = (_PLANCHER + _CONFIANCE_PLEINE) / 2
+        assert _confiance(milieu) == 0.5
+        assert _confiance(0.08) == 0.2
+
+    def test_arrondie_au_grain_du_json(self) -> None:
+        # Deux décimales : le grain du JSON stocké, pas celui de la mesure —
+        # (0,0777 - 0,05) / 0,15 vaut 0,1846..., et c'est 0,18 qui se stocke.
+        assert _confiance(0.0777) == 0.18
 
 
 class TestDispatcher:

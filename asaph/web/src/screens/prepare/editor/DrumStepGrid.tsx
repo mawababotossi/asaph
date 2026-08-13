@@ -36,7 +36,7 @@
 import { useMemo, useState } from 'react'
 
 import type { DrumHit, Transcription } from '../../../audio/Transcription'
-import { VELOCITE_MAX } from '../../../audio/Transcription'
+import { CONFIANCE_DOUTEUSE, VELOCITE_MAX } from '../../../audio/Transcription'
 import { BandeDesMesures } from './BandeDesMesures'
 import { nearestStep, stepsInRange } from './bars'
 
@@ -56,6 +56,19 @@ const PAS_DE_VELOCITE = 5
 /** Opacité d'une case, de la nuance la plus faible à la plus forte. */
 function opacitePour(velocity: number): number {
   return 0.35 + 0.65 * (velocity / VELOCITE_MAX)
+}
+
+/**
+ * La détection doutait-elle de cette frappe ?
+ *
+ * Le liseré en pointillés qui en découle est **blanc**, pas une teinte
+ * d'accent : il doit se lire sur l'orange de la batterie comme sur l'émeraude
+ * de la basse, et rester distinguable sans percevoir les couleurs. Il s'éteint
+ * dès qu'on touche la frappe — la retoucher, c'est trancher (voir
+ * `Transcription.withVelocity`).
+ */
+function douteuse(hit: DrumHit | undefined): boolean {
+  return hit?.confidence !== undefined && hit.confidence < CONFIANCE_DOUTEUSE
 }
 
 /** La colonne des noms de pièces, de même largeur sur la bande des numéros et sur les lignes. */
@@ -230,12 +243,14 @@ export function DrumStepGrid({
                         onSetVelocity(hit, velocity)
                         onAudition(piece, velocity)
                       }}
-                      aria-label={`${LABELS[piece] ?? piece}, mesure ${firstBarNumber + iMesure}, pas ${index + 1}${hit ? `, frappé à ${hit.velocity} — cliquer pour retirer, molette pour doser` : ', vide — cliquer pour ajouter'}`}
+                      aria-label={`${LABELS[piece] ?? piece}, mesure ${firstBarNumber + iMesure}, pas ${index + 1}${hit ? `, frappé à ${hit.velocity}${douteuse(hit) ? ', détection incertaine' : ''} — cliquer pour retirer, molette pour doser` : ', vide — cliquer pour ajouter'}`}
                       aria-pressed={hit !== undefined}
                       style={hit ? { opacity: opacitePour(hit.velocity) } : undefined}
                       className={`h-full min-h-[12px] w-full rounded-[3px] border transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-orange-400 ${
                         hit
-                          ? 'bg-orange-500 border-orange-400 hover:bg-orange-400'
+                          ? douteuse(hit)
+                            ? 'bg-orange-500 border-dashed border-white/80 hover:bg-orange-400'
+                            : 'bg-orange-500 border-orange-400 hover:bg-orange-400'
                           : index % 4 === 0
                             ? 'bg-[#20202d] border-white/10 hover:bg-[#2a2a3a]'
                             : 'bg-[#18181f] border-white/5 hover:bg-[#242430]'

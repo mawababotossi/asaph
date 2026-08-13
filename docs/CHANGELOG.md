@@ -7,6 +7,27 @@ une frappe déplacée ne se juge pas seule : elle se juge contre le motif qui
 l'entoure, et une phrase de batterie en fait rarement moins de quatre.
 
 ### ✨ Ajouté
+- **Chaque frappe et chaque note disent à quel point les croire.** La
+  détection savait déjà de quoi elle doutait, elle le gardait pour elle : la
+  voie par sous-stems mesure chaque frappe contre le plancher qui a failli
+  l'écarter, la voie `crepe_notes` recueille la confiance que CREPE calcule
+  déjà pour chaque instant de la note — un signal qui était jeté après usage.
+  Les deux ressortent désormais dans la transcription, entre 0 et 1 : de quoi
+  guider l'oreille vers les frappes à vérifier d'abord dans l'éditeur de
+  correction, au lieu de réécouter tout le chant. Les voies historiques (par
+  bandes, `pyin`) n'ont pas ce signal et ne changent pas d'un octet ; les
+  seuils de conversion sont provisoires, à juger sur des chants réels.
+- **L'éditeur montre où la détection doutait.** Les frappes et les notes dont
+  la confiance est basse portent un liseré blanc en pointillés — lisible sur
+  l'orange de la batterie comme sur l'émeraude de la basse, et sans avoir à
+  percevoir les couleurs — et la barre d'outils compte les cases douteuses sur
+  la transcription entière, pas seulement la page affichée : on sait s'il
+  reste des endroits à écouter plus loin. Le doute s'éteint au premier geste :
+  doser une nuance, déplacer une frappe ou coller une mesure, c'est trancher,
+  et la case redevient pleine. Il survit en revanche à l'enregistrement — sans
+  quoi sauvegarder une page corrigée aurait éteint les liserés de toutes les
+  pages pas encore écoutées. Les transcriptions antérieures à ce signal ne
+  montrent rien du tout : le silence est l'état normal, pas une anomalie.
 - **La caisse claire et les toms, enfin.** Sur le stem de batterie sommé, ces
   pièces ne sont pas distinguables de la grosse caisse par le spectre — un
   constat mesuré, cinq critères successifs ayant échoué différemment sur chaque

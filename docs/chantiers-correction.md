@@ -23,6 +23,18 @@
 >
 > La bande des numéros de mesure a été extraite dans un composant partagé,
 > `BandeDesMesures.tsx`, plutôt que dupliquée dans les deux grilles.
+>
+> **La confiance par frappe (phase 2) est implémentée elle aussi**, sur
+> validation de l'auteur, après l'écoute des cinq premiers chantiers sur
+> Yeshua. Contrat retenu : 4ᵉ élément optionnel des tuples de frappe, 5ᵉ des
+> tuples de note, confiance ∈ [0, 1]. Côté détection, la voie sous-stems la
+> dérive de la part d'énergie au-dessus du plancher de validité
+> (`_CONFIANCE_PLEINE = 0.20`, provisoire) et la voie crepe_notes moyenne la
+> confiance CREPE par trame sur l'empan de chaque note ; les voies par bandes
+> et pyin n'en produisent pas. Côté éditeur : liseré blanc en pointillés sous
+> `CONFIANCE_DOUTEUSE = 0.5` (provisoire), légende avec le compte sur la
+> transcription entière, doute éteint au premier geste sur l'événement mais
+> survivant à l'enregistrement. L'export MIDI reste le seul différé.
 
 Spécification d'implémentation destinée à un agent d'exécution. Tout ce qui
 suit a été vérifié contre le code au 13 août 2026, branche `market-ready`.

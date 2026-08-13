@@ -31,6 +31,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { X } from 'lucide-react'
 
 import { kitParId } from '../../../audio/kits'
+import { CONFIANCE_DOUTEUSE } from '../../../audio/Transcription'
 import { usePlayerStore } from '../../../store/playerStore'
 import { barWindow, barsForRange } from './bars'
 import { BassPianoRoll } from './BassPianoRoll'
@@ -170,6 +171,19 @@ export function TranscriptionEditorPanel() {
     const dejaFrappees = drumsWorking?.pieces ?? []
     return [...new Set([...Object.keys(kit.pieces), ...dejaFrappees])]
   }, [drumKitId, drumsWorking])
+
+  // Combien de cases porteront le liseré de doute sur toute la transcription
+  // ouverte — pas seulement la page affichée : le compte dit s'il reste des
+  // endroits à écouter plus loin. La légende ne s'affiche que s'il y en a ;
+  // sur une transcription sans confiance par frappe (ancienne détection,
+  // correction manuelle), rien n'apparaît.
+  const doutes = useMemo(() => {
+    const evenements =
+      editingKind === 'drums' ? drumsWorking?.hits : editingKind === 'bass' ? bassWorking?.notes : []
+    return (evenements ?? []).filter(
+      (e) => e.confidence !== undefined && e.confidence < CONFIANCE_DOUTEUSE,
+    ).length
+  }, [editingKind, drumsWorking, bassWorking])
 
   // Échap ferme le panneau, comme SettingsPanel ; Ctrl/Cmd+Z annule. Corriger
   // une transcription, c'est se tromper de case vingt fois par page, et la
@@ -445,6 +459,14 @@ export function TranscriptionEditorPanel() {
           {!beatGrid && (
             <span className="text-amber-400">
               Pas de grille rythmique : les pas ne sont pas alignés sur le tempo.
+            </span>
+          )}
+
+          {doutes > 0 && (
+            <span className="text-[#8b8baa]">
+              {doutes === 1
+                ? '1 case en pointillés : détection incertaine, à vérifier à l’oreille.'
+                : `${doutes} cases en pointillés : détections incertaines, à vérifier à l’oreille.`}
             </span>
           )}
         </div>
