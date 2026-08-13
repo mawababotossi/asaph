@@ -19,6 +19,20 @@ l'entoure, et une phrase de batterie en fait rarement moins de quatre.
   séparation, mesuré comme tel. La cymbale reste rendue en charleston : le
   critère qui l'en séparerait n'existe pas encore, et il sera mesuré avant
   d'être écrit. Sans `drumsep`, l'analyse par bandes continue comme avant.
+- **Deux résidus de séparation en moins à la détection.** La caisse claire bave
+  dans le sous-stem de toms exactement comme la grosse caisse : un tom qui la
+  double à l'échantillon près est désormais écarté au même titre. Elle bave
+  aussi dans le sous-stem de métal, où chaque backbeat laissait une charleston
+  qui n'a jamais été jouée — mais là, un veto sur la simple coïncidence aurait
+  été un désastre : dans ce répertoire, la charleston tombe sur la caisse
+  claire une croche sur deux, c'est le motif même. Le fantôme ne se reconnaît
+  donc pas à sa place mais à sa faiblesse, et il faut les trois signes ensemble
+  pour l'écarter : tomber sur une caisse claire, valoir moins de la moitié
+  d'elle, et valoir moins de la moitié de la charleston habituelle du chant.
+  Les seuils sont provisoires et chaque veto est compté dans le journal, pour
+  qu'ils se jugent sur des chants réels plutôt que sur une intuition. Les
+  transcriptions déjà en base ne bougent pas : les filtres valent pour la
+  prochaine détection.
 - **L'écoute comparée (bouton G|D).** L'original à gauche, la version rejouée à
   droite, dans l'éditeur de correction. C'est l'outil qui nomme les ratés avant
   qu'on règle quoi que ce soit : une frappe manquée s'entend comme un trou à
@@ -41,6 +55,56 @@ l'entoure, et une phrase de batterie en fait rarement moins de quatre.
 - **La bascule Original / Correction est dans l'éditeur.** Éditer sans avoir
   basculé sur le kit reste muet — le moteur ne se monte pas de force — mais il
   fallait jusqu'ici fermer l'éditeur pour s'entendre corriger.
+- **Vitesse de lecture réglable dans l'éditeur.** 100 / 75 / 50 %, à côté de
+  Boucler. Reprend telle quelle la mécanique du tempo de culte
+  (`setTempoAdjustment`) — BPM, grille rythmique et hauteur du kit
+  reprogrammés ensemble — dont le plancher descend maintenant à 50 % au lieu
+  de 70 % : une double-croche de charleston ne se détache pas assez du coup
+  suivant à un tempo « presque normal ». La hauteur bouge avec la vitesse,
+  comme un vinyle ; c'est la place des frappes qui compte ici, pas le timbre.
+- **Couper une pièce du kit rejoué, seule.** Un bouton M par ligne de la grille
+  — charleston, tom... — indépendant de la coupure du canal `drums` entier.
+  Chaque pièce a déjà son propre sampler dans le moteur ; la coupure se prend à
+  la source, avant le déclenchement, et survit à la fermeture de l'éditeur
+  tant que le kit reste monté. Sert à isoler à l'oreille une pièce suspecte,
+  par exemple un charleston qui confond ses fantômes avec la caisse claire.
+- **Cliquer une case joue le son sur l'instant.** Poser une frappe ou une note
+  ne se juge plus seulement en rejouant la page : la pièce ou la note part au
+  clic même, à la vélocité de la frappe retirée ou de celle qu'on s'apprête à
+  poser. Une seconde voix par pièce, dédiée à cet aperçu et branchée
+  directement sur la sortie casque plutôt que sur le canal `drums`/`bass` du
+  chant — la correction se fait en pause, et la pause amène justement le
+  master du chant au silence le temps d'un fondu. Coupée par le bouton M d'une
+  pièce mise en sourdine ; sourde tant qu'aucun kit ou aucune basse n'a été
+  monté, comme le reste de l'édition.
+- **Annuler et rétablir (Ctrl+Z).** Une fausse manœuvre n'avait jusqu'ici
+  qu'une issue : fermer sans enregistrer, donc perdre aussi les vingt
+  corrections justes de la page. Deux cents gestes sont retenus, et ce qu'on
+  entend suit l'état restauré — sans quoi l'oreille jugerait une correction qui
+  n'existe plus. Enregistrer ne coupe pas le fil : annuler après coup redonne
+  un bouton Enregistrer actif, y compris pour défaire un filet d'accords forcé.
+  Les instantanés ne coûtent qu'un pointeur, les transcriptions étant
+  immuables.
+- **La molette dose la nuance d'une frappe.** On ne pouvait que poser à 100 ou
+  retirer : un ghost note trop fort n'avait d'autre sort que la suppression.
+  Cinq points par cran sur une case occupée, avec le son au passage — une
+  vélocité se règle à l'oreille, pas au chiffre — et la case s'éclaircit ou
+  s'assombrit d'autant, si bien que la dynamique d'un motif se lit d'un coup
+  d'œil.
+- **Alt+molette rattrape une octave de basse.** C'est le raté typique de
+  crepe : la bonne note, douze demi-tons trop haut ou trop bas. Il fallait
+  supprimer puis reposer douze rangées plus loin. `PageUp`/`PageDown` font de
+  même au clavier, seul chemin sans souris.
+- **Copier une mesure, la coller dans une autre.** Un groove se répète :
+  corriger la mesure 12 puis refaire les mêmes vingt clics sur les mesures 13
+  à 40 était un gâchis. Un bouton C sur chaque numéro de mesure, un V sur
+  toutes les autres, et le presse-papiers survit au feuilletage — coller la
+  même mesure cinq fois coûte cinq clics. Les instants sont transposés
+  proportionnellement, pas décalés d'une durée fixe : sur un enregistrement
+  dont le tempo respire, deux mesures n'ont pas la même longueur, et un motif
+  recopié doit garder sa place relative plutôt que déborder sur la suivante.
+  Le collage remplace tout le contenu de la mesure visée, et ne compte que pour
+  un geste d'annulation.
 
 ### 🛡️ Garanties
 - **Rien ne défile pour voir la grille de batterie.** Les cases se partagent la

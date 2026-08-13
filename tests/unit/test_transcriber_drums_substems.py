@@ -7,8 +7,10 @@ fichier contient. La séparation `drumsep`, elle, ne se teste pas : c'est un
 modèle, et sa tenue ne se juge qu'à l'oreille sur de vrais stems.
 
 Ces tests portent donc sur `_transcrire_sous_stems` (la détection, pure), sur
-le filtre anti-résidu des toms, sur le dispatcher `transcribe_drums` et sur la
-vérification d'empreinte des poids — tout ce qui se casse sans s'entendre.
+les filtres anti-résidu — celui des toms, celui de la charleston, dont le
+danger est de manger le motif qu'il doit nettoyer —, sur le dispatcher
+`transcribe_drums` et sur la vérification d'empreinte des poids : tout ce qui
+se casse sans s'entendre.
 """
 
 from __future__ import annotations
@@ -47,16 +49,76 @@ def _ecrire(path: Path, signal) -> Path:
     return path
 
 
-def _piste(path: Path, echantillon, instants: list[float], duree: float) -> Path:
-    """Un sous-stem synthétique : le même échantillon posé aux instants voulus."""
+def _piste_dosee(
+    path: Path, echantillon, frappes: list[tuple[float, float]], duree: float
+) -> Path:
+    """Un sous-stem où chaque frappe a sa force : `(instant, gain)`.
+
+    Le gain compte autant que l'instant pour les filtres de résidu : ce qui
+    sépare un fantôme d'une vraie frappe n'est pas sa place, c'est sa faiblesse.
+    """
     import numpy as np
 
     signal = np.zeros(int(duree * SR))
-    for instant in instants:
+    for instant, gain in frappes:
         debut = int(instant * SR)
         fin = min(debut + len(echantillon), len(signal))
-        signal[debut:fin] += echantillon[: fin - debut]
+        signal[debut:fin] += echantillon[: fin - debut] * gain
     return _ecrire(path, signal)
+
+
+def _piste(path: Path, echantillon, instants: list[float], duree: float) -> Path:
+    """Un sous-stem synthétique : le même échantillon posé aux instants voulus."""
+    return _piste_dosee(path, echantillon, [(i, 1.0) for i in instants], duree)
+
+
+#: Gain d'une frappe de charleston fantôme dans les motifs de test.
+#:
+#: Mesuré sur ces sous-stems synthétiques : le niveau rendu par la détection
+#: suit le gain, donc 0,35 tombe franchement sous la moitié de la médiane
+#: (`_CHARLEY_FAIBLE`) tout en restant au-dessus du plancher de validité, qui
+#: écarte purement et simplement tout ce qui descend sous 0,3.
+_GAIN_FANTOME = 0.35
+
+
+def _backbeat(
+    temp_dir: Path, faibles: tuple[tuple[int, int], ...] = ()
+) -> tuple[dict[str, Path], dict[str, list[float]]]:
+    """Croches de charley et caisse claire sur 2 et 4, huit mesures à 120 BPM.
+
+    Le motif le plus courant du répertoire, et celui que le veto de charleston
+    doit traverser sans rien emporter : une croche sur deux y tombe pile sur la
+    caisse claire. `faibles` donne les croches — `(mesure, rang de croche)` — à
+    jouer à `_GAIN_FANTOME`, c'est-à-dire le résidu que la séparation fabrique ;
+    leurs instants ressortent sous la clé `faibles` pour que le test les vise
+    sans refaire l'arithmétique du motif.
+    """
+    import numpy as np
+
+    temps, mesures = 0.5, 8
+    duree = 0.1 + mesures * 4 * temps + 1.0
+    charley: list[tuple[float, float]] = []
+    attendus: dict[str, list[float]] = {"hihat": [], "snare": [], "faibles": []}
+    for mesure in range(mesures):
+        base = 0.1 + mesure * 4 * temps
+        for croche in range(8):
+            instant = base + croche * temps / 2
+            faible = (mesure, croche) in faibles
+            charley.append((instant, _GAIN_FANTOME if faible else 1.0))
+            attendus["hihat"].append(instant)
+            if faible:
+                attendus["faibles"].append(instant)
+        attendus["snare"] += [base + temps, base + 3 * temps]
+
+    chemins = {
+        "redoblante": _piste(
+            temp_dir / "redoblante.wav", _snare(np), attendus["snare"], duree
+        ),
+        "platillos": _piste_dosee(
+            temp_dir / "platillos.wav", _hihat(np), charley, duree
+        ),
+    }
+    return chemins, attendus
 
 
 @pytest.fixture()
@@ -134,6 +196,95 @@ class TestTranscrireSousStems:
         assert all(
             not any(abs(t - k) <= TOLERANCE for k in kicks) for t in toms
         )
+
+    def test_un_tom_simultane_dune_caisse_claire_est_du_residu(
+        self, temp_dir: Path
+    ) -> None:
+        # La caisse claire bave dans le sous-stem de toms comme la grosse
+        # caisse : même phénomène, même veto. Ici sans aucun kick, pour que
+        # seule la caisse claire puisse expliquer ce qui est écarté.
+        import numpy as np
+
+        caisses = [0.1, 0.6, 1.1, 1.6, 2.1, 2.6, 3.1, 3.6]
+        vrais_toms = [0.85, 1.35]
+        chemins = {
+            "redoblante": _piste(
+                temp_dir / "redoblante.wav", _snare(np), caisses, 5.0
+            ),
+            "toms": _piste(
+                temp_dir / "toms.wav", _tom(np), sorted(caisses + vrais_toms), 5.0
+            ),
+        }
+
+        toms = _instants(_transcrire_sous_stems(chemins)["hits"], "tom")
+
+        assert all(
+            not any(abs(t - c) <= TOLERANCE for c in caisses) for t in toms
+        )
+
+    def test_un_tom_entre_deux_caisses_claires_est_du_jeu(
+        self, temp_dir: Path
+    ) -> None:
+        # Le revers du test précédent, et la raison pour laquelle le veto se
+        # limite à la coïncidence : un fill joué entre les backbeats reste.
+        import numpy as np
+
+        caisses = [0.1, 0.6, 1.1, 1.6, 2.1, 2.6, 3.1, 3.6]
+        vrais_toms = [0.85, 1.35]
+        chemins = {
+            "redoblante": _piste(
+                temp_dir / "redoblante.wav", _snare(np), caisses, 5.0
+            ),
+            "toms": _piste(
+                temp_dir / "toms.wav", _tom(np), sorted(caisses + vrais_toms), 5.0
+            ),
+        }
+
+        toms = _instants(_transcrire_sous_stems(chemins)["hits"], "tom")
+
+        assert _f1(toms, vrais_toms) == 1.0
+
+    def test_un_backbeat_ordinaire_ne_perd_aucune_charleston(
+        self, temp_dir: Path
+    ) -> None:
+        # Le test qui garde le veto de charleston honnête. Croches de charley,
+        # caisse claire sur 2 et 4 : une croche sur deux tombe exactement sur
+        # un backbeat plus fort qu'elle, donc deux des trois conditions du veto
+        # sont réunies en permanence. Seule la troisième — être faible pour un
+        # charley de ce chant — empêche d'emporter la moitié du motif.
+        chemins, attendus = _backbeat(temp_dir)
+
+        hits = _transcrire_sous_stems(chemins)["hits"]
+
+        assert _f1(_instants(hits, "hihat"), attendus["hihat"]) == 1.0
+
+    def test_une_charleston_faible_sous_une_caisse_claire_est_du_residu(
+        self, temp_dir: Path
+    ) -> None:
+        # Le sous-stem `platillos` reçoit du résidu de caisse claire : chaque
+        # backbeat y laisse une attaque bien plus faible que le charley joué.
+        # Deuxième croche de la mesure 4 : pile sur le backbeat du temps 2.
+        chemins, attendus = _backbeat(temp_dir, faibles=((3, 2),))
+        (fantome,) = attendus["faibles"]
+
+        charleys = _instants(_transcrire_sous_stems(chemins)["hits"], "hihat")
+
+        assert not any(abs(t - fantome) <= TOLERANCE for t in charleys)
+        assert _f1(
+            charleys, [i for i in attendus["hihat"] if i != fantome]
+        ) == 1.0
+
+    def test_une_charleston_faible_isolee_reste_du_jeu(self, temp_dir: Path) -> None:
+        # Même faiblesse, mais sur un contretemps : rien ne l'explique comme un
+        # résidu, et un vrai ghost de charley s'entend. Sans la première
+        # condition, le veto mangerait la nuance du jeu.
+        # Deuxième croche de la mesure 6 : un contretemps, aucune caisse claire.
+        chemins, attendus = _backbeat(temp_dir, faibles=((5, 1),))
+        (ghost,) = attendus["faibles"]
+
+        charleys = _instants(_transcrire_sous_stems(chemins)["hits"], "hihat")
+
+        assert any(abs(t - ghost) <= TOLERANCE for t in charleys)
 
     def test_le_metal_ressort_en_charleston_sans_cymbale(self, sous_stems) -> None:
         # Le critère de soutien qui séparait crash et charleston meurt sur un

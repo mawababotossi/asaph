@@ -13,6 +13,10 @@
  * la transcription, et c'est ce qui rend la dérive impossible — il n'existe pas
  * deux horloges à recaler, même sur un enregistrement dont le tempo respire.
  *
+ * Un second jeu de voix, muet dans ce schéma, sert uniquement l'aperçu au clic
+ * de l'éditeur de correction — voir `auditionner` pour pourquoi il évite le
+ * canal `drums`.
+ *
  * ## Pourquoi `Tone.Part`
  *
  * Un `Transport.schedule` par frappe marcherait pour lire du début à la fin, et
@@ -59,18 +63,35 @@ export class KitEngine {
   /** Sortie du kit. Se branche sur le `PanVol` du canal qu'il remplace. */
   readonly output: Tone.Volume
 
+  /**
+   * Sortie dédiée à l'aperçu au clic — voir `auditionner`. Branchée sur la
+   * destination directement, en dehors du graphe du chant : c'est ce qui la
+   * fait entendre en pause, où `AudioEngine.pause` amène le master du chant à
+   * `SILENCE_DB` le temps d'un fondu.
+   */
+  private readonly previewOutput: Tone.Volume
+
+  /** Un second jeu de samplers, dédié à l'aperçu — voir `previewOutput`. */
+  private readonly previewSamplers: Map<string, Tone.Sampler>
+
   /** Pièces du kit dont l'échantillon manquait. Vide dans le cas normal. */
   readonly missing: readonly string[]
+
+  private readonly mutedPieces = new Set<string>()
 
   private constructor(
     kit: Kit,
     output: Tone.Volume,
     samplers: Map<string, Tone.Sampler>,
+    previewOutput: Tone.Volume,
+    previewSamplers: Map<string, Tone.Sampler>,
     missing: string[],
   ) {
     this.kit = kit
     this.output = output
     this.samplers = samplers
+    this.previewOutput = previewOutput
+    this.previewSamplers = previewSamplers
     this.missing = missing
   }
 
@@ -91,7 +112,9 @@ export class KitEngine {
     const echecs = new Set(await loadKitBuffers(urlsDuKit(kit)))
 
     const output = new Tone.Volume(0)
+    const previewOutput = new Tone.Volume(0).toDestination()
     const samplers = new Map<string, Tone.Sampler>()
+    const previewSamplers = new Map<string, Tone.Sampler>()
     const manquantes: string[] = []
 
     for (const [piece, couches] of Object.entries(kit.pieces)) {
@@ -101,6 +124,8 @@ export class KitEngine {
         continue
       }
 
+      // Les buffers sont déjà décodés et mis en cache par `loadKitBuffers` ; en
+      // donner la même référence à un second sampler ne redécode rien.
       const urls: Record<string, Tone.ToneAudioBuffer> = {}
       for (const couche of jouables) {
         urls[String(couche.midi)] = acquireKitBuffer(couche.url).buffer
@@ -112,9 +137,14 @@ export class KitEngine {
       sampler.volume.value = kit.trim[piece] ?? 0
       sampler.connect(output)
       samplers.set(piece, sampler)
+
+      const apercu = new Tone.Sampler({ urls })
+      apercu.volume.value = kit.trim[piece] ?? 0
+      apercu.connect(previewOutput)
+      previewSamplers.set(piece, apercu)
     }
 
-    return new KitEngine(kit, output, samplers, manquantes)
+    return new KitEngine(kit, output, samplers, previewOutput, previewSamplers, manquantes)
   }
 
   /** Pièces effectivement jouables. */
@@ -172,6 +202,8 @@ export class KitEngine {
    * franchement faux sur la basse du lot C.
    */
   private frapper(evenement: Evenement, time: number): void {
+    if (this.mutedPieces.has(evenement.piece)) return
+
     const sampler = this.samplers.get(evenement.piece)
     if (!sampler) return
 
@@ -200,6 +232,47 @@ export class KitEngine {
     this.output.volume.value = db
   }
 
+  /**
+   * Aperçu immédiat d'une pièce, hors grille — la voix qu'on entend en
+   * cliquant une case de l'éditeur de correction.
+   *
+   * Passe par `previewSamplers`, un second jeu de voix qui ne rejoint jamais
+   * le canal `drums` : celui-là traverse le graphe du chant, donc son master,
+   * donc le fondu de `AudioEngine.pause` — or corriger une transcription se
+   * fait précisément en pause. Coupée par `setPieceMuted()` comme n'importe
+   * quelle frappe programmée : une pièce qu'on a choisi de ne plus entendre
+   * reste muette au clic aussi. Voir `jouer()` pour l'absence volontaire d'un
+   * instant explicite.
+   */
+  auditionner(piece: string, velocity: number): void {
+    if (this.mutedPieces.has(piece)) return
+
+    const sampler = this.previewSamplers.get(piece)
+    if (!sampler) return
+
+    const couche = couchePour(this.kit, piece, velocity)
+    if (!couche) return
+
+    sampler.triggerAttack(frequence(couche.midi) * this.rate, undefined, velocity / VELOCITE_MAX)
+  }
+
+  /**
+   * Coupe ou rétablit une pièce, sans toucher aux autres.
+   *
+   * Prise à la source — dans `frapper()`, avant le déclenchement du sampler —
+   * plutôt qu'en volume sur le sampler lui-même : une pièce coupée puis
+   * rétablie retrouve exactement le gain de `kit.trim`, sans calcul à refaire.
+   */
+  setPieceMuted(piece: string, muted: boolean): void {
+    if (muted) this.mutedPieces.add(piece)
+    else this.mutedPieces.delete(piece)
+  }
+
+  /** Pièces actuellement coupées. */
+  get muted(): ReadonlySet<string> {
+    return this.mutedPieces
+  }
+
   /** Libère le moteur. Les échantillons, eux, restent en cache. Idempotent. */
   dispose(): void {
     if (this.disposed) return
@@ -210,5 +283,8 @@ export class KitEngine {
     this.samplers.forEach((sampler) => sampler.dispose())
     this.samplers.clear()
     this.output.dispose()
+    this.previewSamplers.forEach((sampler) => sampler.dispose())
+    this.previewSamplers.clear()
+    this.previewOutput.dispose()
   }
 }

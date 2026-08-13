@@ -74,15 +74,57 @@ SOUS_STEMS = {
     "platillos": "hihat",
 }
 
-#: Fenêtre de coïncidence entre un tom et une grosse caisse, en secondes.
+#: Fenêtre de coïncidence entre une frappe et celle qui a pu la fabriquer, en
+#: secondes.
 #:
 #: Le sous-stem de toms d'un chant sans fill sort à 61 % sous 120 Hz avec une
 #: distribution rythmique plate : du résidu de grosse caisse, pas du jeu. Un
 #: vrai fill de toms ne double pas la grosse caisse à l'échantillon près ; le
 #: résidu, si. Un tom simultané d'un kick est donc écarté — au prix, assumé,
 #: du tom réellement frappé pile avec la grosse caisse, qui de toute façon
-#: s'entendrait à peine sous elle.
+#: s'entendrait à peine sous elle. La caisse claire bave dans le sous-stem de
+#: toms exactement de la même façon, et se voit opposer le même veto.
+#:
+#: La même fenêtre sert au veto de charleston plus bas : c'est la précision à
+#: laquelle la séparation recopie une attaque d'un sous-stem dans un autre, et
+#: elle ne dépend pas de la pièce qui bave.
 _TOM_COINCIDENCE_S = 0.030
+
+#: Rapport de niveaux à partir duquel une caisse claire a pu fabriquer la
+#: frappe de charleston qui tombe avec elle.
+#:
+#: Le sous-stem `platillos` reçoit lui aussi du résidu de caisse claire : chaque
+#: backbeat y laisse une attaque. Mais ici le veto par simple coïncidence serait
+#: un désastre — dans ce répertoire la charleston réelle tombe sur la caisse
+#: claire en permanence (croches de charley, caisse claire sur 2 et 4, le motif
+#: le plus courant qui soit), et l'écarter emporterait la moitié du charley de
+#: chaque chant. Ce qui distingue le résidu du jeu n'est pas sa place, c'est sa
+#: faiblesse : au moins deux fois plus faible que la caisse claire dont il
+#: vient. Comparaison sur les niveaux bruts de `_frappes`, comparables d'un
+#: sous-stem à l'autre — jamais sur les vélocités, normalisées par pièce.
+#:
+#: Seuil provisoire : il attend d'être jugé à l'oreille sur des chants réels.
+_CHARLEY_VETO_RATIO = 2.0
+
+#: Fraction de la médiane des niveaux de charleston du chant sous laquelle une
+#: frappe cesse de ressembler au motif joué.
+#:
+#: C'est le garde-fou qui protège le motif : une frappe de charleston ordinaire
+#: vaut à peu près ce que valent ses voisines, donc elle survit à ce seuil même
+#: sous une caisse claire très forte. Seule une frappe deux fois plus faible que
+#: la charleston habituelle du chant devient suspecte. Juger « faible » demande
+#: d'avoir tout vu : le sous-stem `platillos` est donc détecté en dernier et
+#: filtré après coup, pas au fil de l'eau.
+#:
+#: Seuil provisoire, lui aussi à valider à l'oreille.
+_CHARLEY_FAIBLE = 0.5
+
+#: Ordre de détection des sous-stems.
+#:
+#: Explicite parce qu'il porte une dépendance : les vetos se prononcent au fil
+#: de l'eau, donc la grosse caisse et la caisse claire doivent être connues
+#: avant les toms, et la caisse claire avant la charleston.
+_ORDRE_DETECTION = ("bombo", "redoblante", "toms", "platillos")
 
 # Réglages de détection, repris tels quels du prélèvement de kit
 # (`asaph-prelevements/preleve.py`), où ils ont été mesurés sur les mêmes
@@ -225,15 +267,19 @@ def _transcrire_sous_stems(sous_stems: dict[str, Path]) -> dict:
 
     brutes: list[tuple[int, int, float]] = []
     trames_kick: list[int] = []
+    # La caisse claire garde son niveau : le veto de charleston compare des
+    # forces, pas seulement des instants.
+    frappes_snare: list[tuple[int, float]] = []
+    charlestons: list[tuple[int, float]] = []
+    vetos_tom = 0
 
-    # Le kick d'abord : c'est lui qui départage les toms du résidu.
-    ordre = sorted(SOUS_STEMS, key=lambda nom: nom != "bombo")
+    ordre = [nom for nom in _ORDRE_DETECTION if nom in sous_stems]
     coincidence = max(1, round(_TOM_COINCIDENCE_S * _ANA / _HOP))
 
     for nom in ordre:
         piece = SOUS_STEMS[nom]
-        chemin = sous_stems.get(nom)
-        if chemin is None or not chemin.exists():
+        chemin = sous_stems[nom]
+        if not chemin.exists():
             continue
 
         y, _ = librosa.load(str(chemin), sr=_ANA, mono=True)
@@ -242,13 +288,24 @@ def _transcrire_sous_stems(sous_stems: dict[str, Path]) -> dict:
 
         index = DRUM_PIECES.index(piece)
         for trame, niveau in _frappes(y, librosa, np):
-            if piece == "tom" and any(
-                abs(trame - k) <= coincidence for k in trames_kick
-            ):
-                continue
             if piece == "kick":
                 trames_kick.append(trame)
+            elif piece == "snare":
+                frappes_snare.append((trame, niveau))
+            elif piece == "tom" and (
+                any(abs(trame - t) <= coincidence for t in trames_kick)
+                or any(abs(trame - t) <= coincidence for t, _ in frappes_snare)
+            ):
+                vetos_tom += 1
+                continue
+            elif piece == "hihat":
+                charlestons.append((trame, niveau))
+                continue
             brutes.append((trame, index, niveau))
+
+    retenues = _charlestons_retenues(charlestons, frappes_snare, coincidence, np)
+    brutes += retenues
+    vetos_charley = len(charlestons) - len(retenues)
 
     if not brutes:
         log.info("Aucune frappe détectée dans les sous-stems")
@@ -257,8 +314,44 @@ def _transcrire_sous_stems(sous_stems: dict[str, Path]) -> dict:
     hits = _assembler(brutes, _ANA, librosa, np)
     comptes = {piece: sum(1 for h in hits if h[1] == DRUM_PIECES.index(piece))
                for piece in set(SOUS_STEMS.values())}
-    log.info("Batterie (sous-stems) : %d frappes — %s", len(hits), comptes)
+    log.info(
+        "Batterie (sous-stems) : %d frappes — %s "
+        "(résidus écartés : %d toms, %d charlestons)",
+        len(hits), comptes, vetos_tom, vetos_charley,
+    )
     return {"pieces": list(DRUM_PIECES), "hits": hits}
+
+
+def _charlestons_retenues(
+    charlestons: list[tuple[int, float]],
+    frappes_snare: list[tuple[int, float]],
+    coincidence: int,
+    np,
+) -> list[tuple[int, int, float]]:
+    """Écarte les charlestons qui sont du résidu de caisse claire.
+
+    Le veto ne peut pas se prononcer au fil de l'eau : « faible » se mesure
+    contre la médiane des charlestons du chant, qui n'existe qu'une fois le
+    sous-stem entier détecté. D'où ce second passage, et l'ordre de détection
+    qui met `platillos` en dernier.
+    """
+    if not charlestons:
+        return []
+
+    index = DRUM_PIECES.index("hihat")
+    plancher = _CHARLEY_FAIBLE * float(np.median([n for _, n in charlestons]))
+
+    # Les trois conditions ensemble, jamais la coïncidence seule : sur ce
+    # répertoire, le charley double la caisse claire à chaque temps 2 et 4.
+    return [
+        (trame, index, niveau)
+        for trame, niveau in charlestons
+        if niveau >= plancher
+        or not any(
+            abs(trame - t) <= coincidence and force >= _CHARLEY_VETO_RATIO * niveau
+            for t, force in frappes_snare
+        )
+    ]
 
 
 def _frappes(y, librosa, np) -> list[tuple[int, float]]:

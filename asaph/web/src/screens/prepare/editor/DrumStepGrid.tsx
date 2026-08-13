@@ -36,10 +36,27 @@
 import { useMemo, useState } from 'react'
 
 import type { DrumHit, Transcription } from '../../../audio/Transcription'
+import { VELOCITE_MAX } from '../../../audio/Transcription'
+import { BandeDesMesures } from './BandeDesMesures'
 import { nearestStep, stepsInRange } from './bars'
 
 const PAS_PAR_MESURE = 16
 const VELOCITE_DEFAUT = 100
+
+/**
+ * Ce qu'un cran de molette ajoute ou retire à une vélocité.
+ *
+ * Cinq sur cent vingt-sept : assez pour s'entendre d'un cran à l'autre, assez
+ * peu pour qu'on puisse s'arrêter où l'on veut. Régler une nuance au clavier
+ * numérique demanderait de savoir ce que « 84 » veut dire ; à la molette, on
+ * écoute et on s'arrête.
+ */
+const PAS_DE_VELOCITE = 5
+
+/** Opacité d'une case, de la nuance la plus faible à la plus forte. */
+function opacitePour(velocity: number): number {
+  return 0.35 + 0.65 * (velocity / VELOCITE_MAX)
+}
 
 /** La colonne des noms de pièces, de même largeur sur la bande des numéros et sur les lignes. */
 const COLONNE_LIBELLE = 'w-24 shrink-0'
@@ -71,6 +88,18 @@ interface DrumStepGridProps {
   onAdd: (hit: DrumHit) => void
   onRemove: (hit: DrumHit) => void
   onMove: (hit: DrumHit, newTime: number) => void
+  /** Change la force d'une frappe déjà posée — la molette, sur une case occupée. */
+  onSetVelocity: (hit: DrumHit, velocity: number) => void
+  /** Pièces actuellement coupées dans le kit rejoué. */
+  mutedPieces: ReadonlySet<string>
+  /** Coupe ou rétablit une pièce du kit rejoué — sans effet sur la grille elle-même. */
+  onToggleMute: (piece: string) => void
+  /** Joue la pièce sur l'instant, à la vélocité qu'on est en train de poser ou de retirer. */
+  onAudition: (piece: string, velocity: number) => void
+  /** La mesure au presse-papiers, ou `null` — voir `BandeDesMesures`. */
+  copiedBar: [number, number] | null
+  onCopyBar: (bar: [number, number]) => void
+  onPasteBar: (cible: [number, number]) => void
 }
 
 export function DrumStepGrid({
@@ -82,6 +111,13 @@ export function DrumStepGrid({
   onAdd,
   onRemove,
   onMove,
+  onSetVelocity,
+  mutedPieces,
+  onToggleMute,
+  onAudition,
+  copiedBar,
+  onCopyBar,
+  onPasteBar,
 }: DrumStepGridProps) {
   const [dragging, setDragging] = useState<DrumHit | null>(null)
 
@@ -114,29 +150,43 @@ export function DrumStepGrid({
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-1">
-      {/* La bande des numéros : sans elle, quatre mesures identiques à l'œil ne
-          se distinguent plus une fois qu'on a quitté la barre de navigation. */}
-      <div className="flex shrink-0 items-center gap-2">
-        <div className={COLONNE_LIBELLE} />
-        {mesures.map((mesure, i) => (
-          <div
-            key={i}
-            className={`min-w-0 flex-1 text-center text-[10px] font-mono uppercase tracking-wider ${
-              pasLu(mesure.debut, mesure.fin) >= 0 ? 'text-orange-400' : 'text-[#55556e]'
-            }`}
-          >
-            Mesure {firstBarNumber + i}
-          </div>
-        ))}
-      </div>
+      <BandeDesMesures
+        bars={bars}
+        firstBarNumber={firstBarNumber}
+        currentTime={currentTime}
+        colonneLibelle={COLONNE_LIBELLE}
+        classeActive="text-orange-400"
+        copiedBar={copiedBar}
+        onCopyBar={onCopyBar}
+        onPasteBar={onPasteBar}
+      />
 
-      {pieces.map((piece) => (
+      {pieces.map((piece) => {
+        const coupee = mutedPieces.has(piece)
+        return (
         <div key={piece} className="flex min-h-0 flex-1 items-stretch gap-2">
           <div
-            className={`${COLONNE_LIBELLE} flex items-center truncate text-[11px] font-bold uppercase tracking-wide text-[#aaaacc]`}
-            title={LABELS[piece] ?? piece}
+            className={`${COLONNE_LIBELLE} flex items-center gap-1.5 truncate text-[11px] font-bold uppercase tracking-wide ${
+              coupee ? 'text-[#55556e]' : 'text-[#aaaacc]'
+            }`}
           >
-            {LABELS[piece] ?? piece}
+            <button
+              type="button"
+              onClick={() => onToggleMute(piece)}
+              aria-label={`${coupee ? 'Rétablir' : 'Couper'} ${LABELS[piece] ?? piece}`}
+              aria-pressed={coupee}
+              title={coupee ? `Rétablir ${LABELS[piece] ?? piece}` : `Couper ${LABELS[piece] ?? piece}`}
+              className={`h-5 w-5 shrink-0 rounded-sm text-[10px] font-bold transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-orange-400 ${
+                coupee
+                  ? 'bg-red-500 text-black'
+                  : 'bg-[#20202d] text-[#666688] hover:bg-[#28283a] hover:text-[#aaaacc]'
+              }`}
+            >
+              M
+            </button>
+            <span className="truncate" title={LABELS[piece] ?? piece}>
+              {LABELS[piece] ?? piece}
+            </span>
           </div>
           {mesures.map((mesure, iMesure) => {
             const indexLecture = pasLu(mesure.debut, mesure.fin)
@@ -163,11 +213,26 @@ export function DrumStepGrid({
                         if (survolable && dragging) onMove(dragging, stepTime)
                         setDragging(null)
                       }}
-                      onClick={() =>
-                        hit ? onRemove(hit) : onAdd({ time: stepTime, piece, velocity: VELOCITE_DEFAUT })
-                      }
-                      aria-label={`${LABELS[piece] ?? piece}, mesure ${firstBarNumber + iMesure}, pas ${index + 1}${hit ? ', frappé — cliquer pour retirer' : ', vide — cliquer pour ajouter'}`}
+                      onClick={() => {
+                        onAudition(piece, hit?.velocity ?? VELOCITE_DEFAUT)
+                        if (hit) onRemove(hit)
+                        else onAdd({ time: stepTime, piece, velocity: VELOCITE_DEFAUT })
+                      }}
+                      // La grille ne défile jamais (voir l'en-tête) : la
+                      // molette n'a rien d'autre à faire ici que doser la
+                      // nuance, et chaque cran s'entend aussitôt — c'est
+                      // l'oreille qui règle une vélocité, pas un chiffre.
+                      onWheel={(e) => {
+                        if (!hit) return
+                        const vise = hit.velocity + (e.deltaY < 0 ? PAS_DE_VELOCITE : -PAS_DE_VELOCITE)
+                        const velocity = Math.min(VELOCITE_MAX, Math.max(1, vise))
+                        if (velocity === hit.velocity) return
+                        onSetVelocity(hit, velocity)
+                        onAudition(piece, velocity)
+                      }}
+                      aria-label={`${LABELS[piece] ?? piece}, mesure ${firstBarNumber + iMesure}, pas ${index + 1}${hit ? `, frappé à ${hit.velocity} — cliquer pour retirer, molette pour doser` : ', vide — cliquer pour ajouter'}`}
                       aria-pressed={hit !== undefined}
+                      style={hit ? { opacity: opacitePour(hit.velocity) } : undefined}
                       className={`h-full min-h-[12px] w-full rounded-[3px] border transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-orange-400 ${
                         hit
                           ? 'bg-orange-500 border-orange-400 hover:bg-orange-400'
@@ -184,7 +249,8 @@ export function DrumStepGrid({
             )
           })}
         </div>
-      ))}
+        )
+      })}
     </div>
   )
 }

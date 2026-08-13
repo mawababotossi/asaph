@@ -241,6 +241,41 @@ describe('édition', () => {
     expect(apres.hits[0].time).toBe(0)
   })
 
+  it('change la force d’une frappe sans la déplacer d’un millième', () => {
+    const t = Transcription.fromDrums(
+      makeDrumsTranscription({ data: { pieces: ['kick'], hits: [[1.237, 0, 90]] } }),
+    )!
+
+    const apres = t.withVelocity(t.hits[0], 60)
+
+    // L'instant est reconduit tel quel : adoucir une frappe ne doit surtout pas
+    // la recaler sur la grille au passage — voir l'en-tête de la classe.
+    expect(apres.hits).toEqual([{ time: 1.237, piece: 'kick', velocity: 60 }])
+    expect(apres.source).toBe('manual')
+  })
+
+  it('borne la force ainsi changée, comme partout ailleurs', () => {
+    const t = Transcription.fromDrums(
+      makeDrumsTranscription({ data: { pieces: ['kick'], hits: [[0, 0, 90]] } }),
+    )!
+
+    expect(t.withVelocity(t.hits[0], 900).hits[0].velocity).toBe(127)
+    expect(t.withVelocity(t.hits[0], -3).hits[0].velocity).toBe(1)
+  })
+
+  it('ne touche pas aux frappes voisines en changeant une force', () => {
+    const t = Transcription.fromDrums(
+      makeDrumsTranscription({
+        data: { pieces: ['kick', 'snare'], hits: [[0, 0, 90], [1, 1, 80]] },
+      }),
+    )!
+    const kick = t.hits.find((h) => h.piece === 'kick')!
+
+    const apres = t.withVelocity(kick, 40)
+
+    expect(apres.hits.find((h) => h.piece === 'snare')!.velocity).toBe(80)
+  })
+
   it('laisse l’original intact', () => {
     const t = Transcription.fromDrums(
       makeDrumsTranscription({ data: { pieces: ['kick'], hits: [[0, 0, 90]] } }),
@@ -249,6 +284,68 @@ describe('édition', () => {
     t.withHit({ time: 1, piece: 'kick', velocity: 100 })
 
     expect(t.length).toBe(1)
+  })
+
+  it('recopie une mesure dans une autre, proportionnellement', () => {
+    // Une mesure source de 2 s recopiée dans une cible de 1 s : le motif se
+    // resserre, il ne déborde pas. Un tempo qui respire ne donne pas deux
+    // mesures de même longueur, et un décalage fixe ferait sortir la dernière
+    // croche de la mesure.
+    const t = Transcription.fromDrums(
+      makeDrumsTranscription({
+        data: { pieces: ['kick'], hits: [[0, 0, 90], [1, 0, 80], [10, 0, 70]] },
+      }),
+    )!
+
+    const apres = t.withBarCopied([0, 2], [10, 11])
+
+    expect(apres.hits.map((h) => [h.time, h.velocity])).toEqual([
+      [0, 90], [1, 80], [10, 90], [10.5, 80],
+    ])
+    expect(apres.source).toBe('manual')
+  })
+
+  it('efface ce que la mesure cible contenait', () => {
+    const t = Transcription.fromDrums(
+      makeDrumsTranscription({
+        data: { pieces: ['kick', 'snare'], hits: [[0, 0, 90], [10, 1, 60], [10.5, 1, 60]] },
+      }),
+    )!
+
+    const apres = t.withBarCopied([0, 2], [10, 12])
+
+    // Rien de la caisse claire ne survit dans la cible : le collage remplace,
+    // il ne superpose pas.
+    expect(apres.hits.filter((h) => h.time >= 10).map((h) => h.piece)).toEqual(['kick'])
+  })
+
+  it('laisse la mesure source intacte', () => {
+    const t = Transcription.fromDrums(
+      makeDrumsTranscription({ data: { pieces: ['kick'], hits: [[0, 0, 90], [1, 0, 80]] } }),
+    )!
+
+    const apres = t.withBarCopied([0, 2], [10, 12])
+
+    expect(apres.countBetween(0, 2)).toBe(2)
+  })
+
+  it('ne copie pas une mesure sur elle-même, ni sur une qui la recouvre', () => {
+    const t = Transcription.fromDrums(
+      makeDrumsTranscription({ data: { pieces: ['kick'], hits: [[0, 0, 90]] } }),
+    )!
+
+    expect(t.withBarCopied([0, 2], [0, 2])).toBe(t)
+    expect(t.withBarCopied([0, 2], [1, 3])).toBe(t)
+  })
+
+  it('range une frappe posée sur la borne dans la mesure suivante', () => {
+    // Intervalles semi-ouverts partout, comme `countBetween` : sans cela, la
+    // frappe de la barre de mesure se copierait deux fois.
+    const t = Transcription.fromDrums(
+      makeDrumsTranscription({ data: { pieces: ['kick'], hits: [[2, 0, 90]] } }),
+    )!
+
+    expect(t.withBarCopied([0, 2], [10, 12]).countBetween(10, 12)).toBe(0)
   })
 
   it('sérialise vers la forme attendue par le serveur, index cohérents avec les pièces', () => {

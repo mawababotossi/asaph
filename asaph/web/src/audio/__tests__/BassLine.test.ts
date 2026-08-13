@@ -208,6 +208,43 @@ describe('édition', () => {
     expect(apres.notes[0].duration).toBe(0.4)
   })
 
+  it('change la force d’une note sans toucher à ce qui la définit', () => {
+    const b = BassLine.from(makeBassTranscription({ data: { notes: [[1.237, 0.4, 28, 90]] } }))!
+
+    const apres = b.withVelocity(b.notes[0], 60)
+
+    expect(apres.notes).toEqual([{ time: 1.237, duration: 0.4, midi: 28, velocity: 60 }])
+    expect(apres.source).toBe('manual')
+  })
+
+  it('recopie une mesure en mettant aussi les durées à l’échelle', () => {
+    // Une ronde recopiée dans une mesure deux fois plus courte reste une
+    // ronde : elle ne devient pas une blanche suivie d'un silence.
+    const b = BassLine.from(
+      makeBassTranscription({ data: { notes: [[0, 2, 28, 90], [10, 0.5, 35, 70]] } }),
+    )!
+
+    const apres = b.withBarCopied([0, 2], [10, 11])
+
+    expect(apres.notes).toEqual([
+      { time: 0, duration: 2, midi: 28, velocity: 90 },
+      { time: 10, duration: 1, midi: 28, velocity: 90 },
+    ])
+  })
+
+  it('ne copie pas une mesure sur une qui la recouvre', () => {
+    const b = BassLine.from(makeBassTranscription({ data: { notes: [[0, 0.4, 28, 90]] } }))!
+
+    expect(b.withBarCopied([0, 2], [1, 3])).toBe(b)
+  })
+
+  it('borne la force ainsi changée', () => {
+    const b = BassLine.from(makeBassTranscription({ data: { notes: [[0, 0.4, 28, 90]] } }))!
+
+    expect(b.withVelocity(b.notes[0], 900).notes[0].velocity).toBe(127)
+    expect(b.withVelocity(b.notes[0], -3).notes[0].velocity).toBe(1)
+  })
+
   it('déplacer sans préciser de hauteur garde celle d’origine', () => {
     const b = BassLine.from(makeBassTranscription({ data: { notes: [[0, 0.4, 28, 90]] } }))!
 

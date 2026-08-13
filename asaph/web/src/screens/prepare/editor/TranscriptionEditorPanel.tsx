@@ -42,12 +42,19 @@ const FOCUS_RING = 'focus-visible:outline-none focus-visible:ring-1 focus-visibl
 const TAILLES_DE_PAGE = [1, 2, 4] as const
 const TAILLE_PAR_DEFAUT = 4
 
+/** Les vitesses de lecture proposées à la correction. Voir `worshipSlice.setTempoAdjustment`. */
+const VITESSES = [1, 0.75, 0.5] as const
+
 export function TranscriptionEditorPanel() {
   const editingKind = usePlayerStore((s) => s.editingKind)
   const drumsWorking = usePlayerStore((s) => s.drumsWorking)
   const bassWorking = usePlayerStore((s) => s.bassWorking)
   const editingDirty = usePlayerStore((s) => s.editingDirty)
   const savingEdit = usePlayerStore((s) => s.savingEdit)
+  const aAnnuler = usePlayerStore((s) => s.editPast.length > 0)
+  const aRetablir = usePlayerStore((s) => s.editFuture.length > 0)
+  const undoTranscriptionEdit = usePlayerStore((s) => s.undoTranscriptionEdit)
+  const redoTranscriptionEdit = usePlayerStore((s) => s.redoTranscriptionEdit)
   const closeTranscriptionEditor = usePlayerStore((s) => s.closeTranscriptionEditor)
   const saveTranscriptionEdit = usePlayerStore((s) => s.saveTranscriptionEdit)
   const forcingChordFallback = usePlayerStore((s) => s.forcingChordFallback)
@@ -56,9 +63,12 @@ export function TranscriptionEditorPanel() {
   const addDrumHit = usePlayerStore((s) => s.addDrumHit)
   const removeDrumHit = usePlayerStore((s) => s.removeDrumHit)
   const moveDrumHit = usePlayerStore((s) => s.moveDrumHit)
+  const setDrumHitVelocity = usePlayerStore((s) => s.setDrumHitVelocity)
   const addBassNote = usePlayerStore((s) => s.addBassNote)
   const removeBassNote = usePlayerStore((s) => s.removeBassNote)
   const moveBassNote = usePlayerStore((s) => s.moveBassNote)
+  const setBassNoteVelocity = usePlayerStore((s) => s.setBassNoteVelocity)
+  const copyBarToBar = usePlayerStore((s) => s.copyBarToBar)
 
   const drumSource = usePlayerStore((s) => s.drumSource)
   const bassSource = usePlayerStore((s) => s.bassSource)
@@ -68,6 +78,12 @@ export function TranscriptionEditorPanel() {
   const bassLoading = usePlayerStore((s) => s.bassLoading)
   const comparing = usePlayerStore((s) => s.comparing)
   const setComparing = usePlayerStore((s) => s.setComparing)
+  const mutedDrumPieces = usePlayerStore((s) => s.mutedDrumPieces)
+  const toggleDrumPieceMute = usePlayerStore((s) => s.toggleDrumPieceMute)
+  const auditionDrumPiece = usePlayerStore((s) => s.auditionDrumPiece)
+  const auditionBassNote = usePlayerStore((s) => s.auditionBassNote)
+  const tempoAdjustment = usePlayerStore((s) => s.tempoAdjustment)
+  const setTempoAdjustment = usePlayerStore((s) => s.setTempoAdjustment)
 
   const sections = usePlayerStore((s) => s.currentSongSections)
   const beatGrid = usePlayerStore((s) => s.beatGrid)
@@ -91,6 +107,30 @@ export function TranscriptionEditorPanel() {
   if (sectionId !== sectionDeLaMesure) {
     setSectionDeLaMesure(sectionId)
     setBarIndex(0)
+  }
+
+  // Le presse-papiers vit ici, en instants absolus : il doit survivre au
+  // feuilletage, sans quoi copier une mesure pour la coller quatre pages plus
+  // loin — l'usage même de la chose — serait impossible. Il ne survit pas au
+  // changement de nature, où les instants ne désigneraient plus rien de
+  // comparable.
+  const [mesureCopiee, setMesureCopiee] = useState<[number, number] | null>(null)
+  const [natureDeLaCopie, setNatureDeLaCopie] = useState(editingKind)
+  if (editingKind !== natureDeLaCopie) {
+    setNatureDeLaCopie(editingKind)
+    setMesureCopiee(null)
+  }
+
+  const copierLaMesure = (bar: [number, number]) => {
+    setMesureCopiee((actuelle) =>
+      actuelle && actuelle[0] === bar[0] && actuelle[1] === bar[1] ? null : bar,
+    )
+  }
+
+  // Le presse-papiers **reste** après un collage : coller la même mesure sur
+  // cinq suivantes doit coûter cinq clics, pas cinq aller-retours.
+  const collerDansLaMesure = (cible: [number, number]) => {
+    if (mesureCopiee) copyBarToBar(mesureCopiee, cible)
   }
 
   const section = sections.find((s) => s.id === sectionId) ?? null
@@ -131,14 +171,35 @@ export function TranscriptionEditorPanel() {
     return [...new Set([...Object.keys(kit.pieces), ...dejaFrappees])]
   }, [drumKitId, drumsWorking])
 
-  // Échap ferme le panneau, comme SettingsPanel.
+  // Échap ferme le panneau, comme SettingsPanel ; Ctrl/Cmd+Z annule. Corriger
+  // une transcription, c'est se tromper de case vingt fois par page, et la
+  // seule issue était jusqu'ici de fermer sans enregistrer — donc de perdre
+  // aussi les dix-neuf corrections justes.
   useEffect(() => {
-    const fermerSurEchap = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') closeTranscriptionEditor()
+    const surTouche = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        closeTranscriptionEditor()
+        return
+      }
+      if (!editingKind || !(e.ctrlKey || e.metaKey)) return
+
+      // Une zone de saisie a son propre historique ; le lui voler serait pire
+      // que de ne rien offrir.
+      const cible = e.target as HTMLElement | null
+      if (cible && ['INPUT', 'TEXTAREA', 'SELECT'].includes(cible.tagName)) return
+
+      const touche = e.key.toLowerCase()
+      if (touche === 'z' && !e.shiftKey) {
+        e.preventDefault()
+        undoTranscriptionEdit()
+      } else if ((touche === 'z' && e.shiftKey) || touche === 'y') {
+        e.preventDefault()
+        redoTranscriptionEdit()
+      }
     }
-    window.addEventListener('keydown', fermerSurEchap)
-    return () => window.removeEventListener('keydown', fermerSurEchap)
-  }, [closeTranscriptionEditor])
+    window.addEventListener('keydown', surTouche)
+    return () => window.removeEventListener('keydown', surTouche)
+  }, [closeTranscriptionEditor, editingKind, undoTranscriptionEdit, redoTranscriptionEdit])
 
   // Boucler sur la page affichée pendant qu'on la corrige : la déplacer avec
   // la navigation évite de chercher le bon passage à l'oreille à chaque essai.
@@ -267,6 +328,29 @@ export function TranscriptionEditorPanel() {
             ))}
           </div>
 
+          <div className="flex items-center gap-1" role="group" aria-label="Historique des corrections">
+            <button
+              type="button"
+              onClick={undoTranscriptionEdit}
+              disabled={!aAnnuler}
+              aria-label="Annuler la dernière modification"
+              title="Annuler (Ctrl+Z)"
+              className={`px-2 py-1 rounded bg-[#20202d] text-white disabled:opacity-30 ${FOCUS_RING}`}
+            >
+              ↶
+            </button>
+            <button
+              type="button"
+              onClick={redoTranscriptionEdit}
+              disabled={!aRetablir}
+              aria-label="Rétablir"
+              title="Rétablir (Ctrl+Maj+Z)"
+              className={`px-2 py-1 rounded bg-[#20202d] text-white disabled:opacity-30 ${FOCUS_RING}`}
+            >
+              ↷
+            </button>
+          </div>
+
           <button
             type="button"
             onClick={ecouterLaPage}
@@ -285,6 +369,28 @@ export function TranscriptionEditorPanel() {
           >
             Boucler
           </button>
+
+          {/* Ralentir sans changer la hauteur du kit ni celle des stems
+              transposerait l'un sans l'autre — voir le commentaire
+              d'`AudioEngine.setPlaybackRate`. La hauteur bouge donc avec la
+              vitesse, comme un vinyle ; c'est la place des frappes qui compte
+              ici, pas le timbre. */}
+          <div className="flex items-center gap-1" role="group" aria-label="Vitesse de lecture">
+            <span className="text-[#8b8baa]">Vitesse</span>
+            {VITESSES.map((vitesse) => (
+              <button
+                key={vitesse}
+                type="button"
+                onClick={() => setTempoAdjustment(vitesse)}
+                aria-pressed={tempoAdjustment === vitesse}
+                className={`px-2 py-1 rounded ${
+                  tempoAdjustment === vitesse ? 'bg-orange-500 text-black' : 'bg-[#20202d] text-white'
+                } ${FOCUS_RING}`}
+              >
+                {Math.round(vitesse * 100)}%
+              </button>
+            ))}
+          </div>
 
           <div className="flex items-center gap-1" role="group" aria-label="Ce qu’on entend">
             <span className="text-[#8b8baa]">Entendre</span>
@@ -359,6 +465,13 @@ export function TranscriptionEditorPanel() {
                 onAdd={addDrumHit}
                 onRemove={removeDrumHit}
                 onMove={moveDrumHit}
+                onSetVelocity={setDrumHitVelocity}
+                mutedPieces={mutedDrumPieces}
+                onToggleMute={toggleDrumPieceMute}
+                onAudition={auditionDrumPiece}
+                copiedBar={mesureCopiee}
+                onCopyBar={copierLaMesure}
+                onPasteBar={collerDansLaMesure}
               />
             )
           ) : !bassWorking ? (
@@ -372,6 +485,11 @@ export function TranscriptionEditorPanel() {
               onAdd={addBassNote}
               onRemove={removeBassNote}
               onMove={moveBassNote}
+              onSetVelocity={setBassNoteVelocity}
+              onAudition={auditionBassNote}
+              copiedBar={mesureCopiee}
+              onCopyBar={copierLaMesure}
+              onPasteBar={collerDansLaMesure}
             />
           )}
         </div>

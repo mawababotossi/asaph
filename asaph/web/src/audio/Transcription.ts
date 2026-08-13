@@ -184,9 +184,61 @@ export class Transcription {
     )
   }
 
+  /**
+   * La même frappe, à une autre force.
+   *
+   * L'instant d'origine est reconduit tel quel : une frappe qu'on adoucit ne
+   * bouge pas, et la faire passer par la grille serait précisément la
+   * quantification que cette classe refuse (voir l'en-tête). `withHit` borne
+   * déjà la vélocité, il n'y a rien à borner de plus ici.
+   */
+  withVelocity(hit: DrumHit, velocity: number): Transcription {
+    return this.withoutHit(hit).withHit({ ...hit, velocity })
+  }
+
   /** Déplace une frappe dans le temps. Équivalent à un retrait suivi d'un ajout. */
   moved(hit: DrumHit, newTime: number): Transcription {
     return this.withoutHit(hit).withHit({ ...hit, time: Math.max(0, newTime) })
+  }
+
+  /**
+   * Recopie le contenu d'une mesure dans une autre, en remplaçant ce qui s'y
+   * trouvait.
+   *
+   * Les instants sont transposés **proportionnellement**, et non décalés d'une
+   * durée fixe : sur un enregistrement dont le tempo respire, deux mesures
+   * n'ont pas la même longueur, et un motif recopié doit garder sa place
+   * relative dans la mesure — sinon la dernière croche d'une mesure un peu
+   * lente déborderait sur la suivante.
+   *
+   * Le collage efface **tout** le contenu de la mesure cible, toutes pièces
+   * confondues. C'est le comportement le plus prévisible qui soit, et il se
+   * défait d'un Ctrl+Z ; fusionner deux motifs demanderait à l'appelant de
+   * savoir lequel gagne, ce qu'il ne sait pas non plus.
+   *
+   * Deux mesures qui se recouvrent rendent la même instance : il n'y a rien à
+   * copier d'une mesure sur elle-même, et le cas se produit au premier
+   * double-clic.
+   */
+  withBarCopied(source: [number, number], cible: [number, number]): Transcription {
+    const [debutSource, finSource] = source
+    const [debutCible, finCible] = cible
+    const dureeSource = finSource - debutSource
+    const dureeCible = finCible - debutCible
+    if (dureeSource <= 0 || dureeCible <= 0) return this
+    if (debutSource < finCible && debutCible < finSource) return this
+
+    const hits = [
+      ...this.hits.filter((hit) => hit.time < debutCible || hit.time >= finCible),
+      ...this.hits
+        .filter((hit) => hit.time >= debutSource && hit.time < finSource)
+        .map((hit) => ({
+          ...hit,
+          time: debutCible + ((hit.time - debutSource) / dureeSource) * dureeCible,
+        })),
+    ].sort((a, b) => a.time - b.time)
+
+    return new Transcription(hits, this.confidence, 'manual')
   }
 
   /**

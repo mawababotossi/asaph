@@ -22,7 +22,7 @@ export interface WorshipSlice {
   _prayerWasPadEnabled: boolean
 
   // Tempo
-  tempoAdjustment: number        // 0.7 - 1.3, 1.0 = original
+  tempoAdjustment: number        // 0.5 - 1.3, 1.0 = original
   originalBpm: number | null
 
   // Actions
@@ -172,7 +172,11 @@ export const createWorshipSlice: StateCreator<RootStore, [], [], WorshipSlice> =
   },
 
   setTempoAdjustment: (ratio) => {
-    const clamped = Math.max(0.7, Math.min(1.3, ratio))
+    // Le plancher descend à 50 % — et non 70 % comme pour l'ajustement fin du
+    // culte — parce que corriger une transcription à l'oreille veut souvent
+    // entendre une double-croche de charleston qu'aucun tempo « presque
+    // normal » ne détache assez du coup suivant.
+    const clamped = Math.max(0.5, Math.min(1.3, ratio))
     const state = get()
     const origBpm = state.originalBpm ?? state.currentSongBpm
     if (origBpm && state.originalBpm === null) {

@@ -174,6 +174,14 @@ export class BassLine {
     )
   }
 
+  /**
+   * La même note, à une autre force. Instant, durée et hauteur reconduits tels
+   * quels — voir `Transcription.withVelocity`.
+   */
+  withVelocity(note: BassNote, velocity: number): BassLine {
+    return this.withoutNote(note).withNote({ ...note, velocity })
+  }
+
   /** Déplace une note dans le temps et/ou en hauteur. Retrait suivi d'un ajout. */
   moved(note: BassNote, newTime: number, newMidi: number = note.midi): BassLine {
     return this.withoutNote(note).withNote({
@@ -181,6 +189,35 @@ export class BassLine {
       time: Math.max(0, newTime),
       midi: newMidi,
     })
+  }
+
+  /**
+   * Recopie le contenu d'une mesure dans une autre — mêmes règles que
+   * `Transcription.withBarCopied`, à ceci près que la **durée** des notes suit
+   * l'homothétie elle aussi : une ronde recopiée dans une mesure plus courte
+   * reste une ronde, elle ne devient pas une blanche suivie d'un silence.
+   */
+  withBarCopied(source: [number, number], cible: [number, number]): BassLine {
+    const [debutSource, finSource] = source
+    const [debutCible, finCible] = cible
+    const dureeSource = finSource - debutSource
+    const dureeCible = finCible - debutCible
+    if (dureeSource <= 0 || dureeCible <= 0) return this
+    if (debutSource < finCible && debutCible < finSource) return this
+
+    const rapport = dureeCible / dureeSource
+    const notes = [
+      ...this.notes.filter((note) => note.time < debutCible || note.time >= finCible),
+      ...this.notes
+        .filter((note) => note.time >= debutSource && note.time < finSource)
+        .map((note) => ({
+          ...note,
+          time: debutCible + (note.time - debutSource) * rapport,
+          duration: Math.max(DUREE_MINIMALE, note.duration * rapport),
+        })),
+    ].sort((a, b) => a.time - b.time)
+
+    return new BassLine(notes, this.confidence, 'manual')
   }
 
   /** Sérialise vers la forme attendue par `PUT .../transcriptions/bass`. */

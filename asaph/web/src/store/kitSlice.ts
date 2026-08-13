@@ -63,6 +63,25 @@ export interface KitSlice {
   bassWorking: BassLine | null
   /** Vrai dès que la copie de travail diverge de ce qui a été chargé ou enregistré. */
   editingDirty: boolean
+  /**
+   * Les états antérieurs de la copie de travail, du plus ancien au plus récent.
+   *
+   * Des références, pas des copies : `Transcription` et `BassLine` sont
+   * immuables, donc un instantané ne coûte que le pointeur — deux cents
+   * d'entre eux partagent les mêmes tableaux de frappes.
+   *
+   * Une seule pile pour les deux natures : un seul éditeur s'ouvre à la fois,
+   * et la fermeture remet tout à plat.
+   */
+  editPast: (Transcription | BassLine)[]
+  /** Les états annulés, que « rétablir » remonte un par un. */
+  editFuture: (Transcription | BassLine)[]
+  /**
+   * La copie telle qu'ouverte ou dernièrement enregistrée : la référence du
+   * « propre ». Annuler jusqu'à elle doit rendre le bouton Enregistrer inerte,
+   * ce qu'un simple drapeau posé à chaque édition ne saurait pas faire.
+   */
+  editOrigin: Transcription | BassLine | null
   /** Vrai pendant l'enregistrement d'une correction. */
   savingEdit: boolean
   /**
@@ -73,6 +92,13 @@ export interface KitSlice {
    * l'inverse.
    */
   comparing: boolean
+
+  /**
+   * Pièces du kit rejoué actuellement coupées — charleston, tom... Sert à
+   * isoler à l'oreille une pièce suspecte sans couper tout le canal `drums`.
+   * Remise à zéro à chaque chant, comme `comparing`.
+   */
+  mutedDrumPieces: Set<string>
 
   /**
    * La grille d'accords du chant courant, ou `null` s'il n'en a pas.
@@ -120,12 +146,25 @@ export interface KitSlice {
   removeDrumHit: (hit: DrumHit) => void
   /** Déplace une frappe dans le temps. */
   moveDrumHit: (hit: DrumHit, newTime: number) => void
+  /** Change la force d'une frappe, sans la déplacer. */
+  setDrumHitVelocity: (hit: DrumHit, velocity: number) => void
   /** Ajoute une note à la copie de travail et reprogramme l'écoute en direct. */
   addBassNote: (note: BassNote) => void
   /** Retire une note de la copie de travail. */
   removeBassNote: (note: BassNote) => void
   /** Déplace une note en temps et/ou en hauteur. */
   moveBassNote: (note: BassNote, newTime: number, newMidi?: number) => void
+  /** Change la force d'une note, sans la déplacer ni la transposer. */
+  setBassNoteVelocity: (note: BassNote, velocity: number) => void
+  /**
+   * Recopie une mesure dans une autre, sur la nature en cours d'édition. Un
+   * seul geste d'historique pour tout le collage, quel qu'en soit le contenu.
+   */
+  copyBarToBar: (source: [number, number], cible: [number, number]) => void
+  /** Revient à l'état d'avant la dernière modification. Sans effet si l'on est au début. */
+  undoTranscriptionEdit: () => void
+  /** Ré-applique la modification qu'on vient d'annuler. Sans effet s'il n'y en a pas. */
+  redoTranscriptionEdit: () => void
   /** Enregistre la copie de travail. Marque la transcription `source: manual`. */
   saveTranscriptionEdit: () => Promise<void>
   /** Ferme l'éditeur. Annule la prévisualisation d'une édition non enregistrée. */
@@ -136,6 +175,12 @@ export interface KitSlice {
    * demande d'avoir deux choses à comparer.
    */
   setComparing: (actif: boolean) => Promise<void>
+  /** Coupe ou rétablit une pièce du kit rejoué. */
+  toggleDrumPieceMute: (piece: string) => void
+  /** Aperçu immédiat d'une pièce du kit, au clic sur une case de l'éditeur. */
+  auditionDrumPiece: (piece: string, velocity: number) => void
+  /** Même contrat, pour une note de basse au clic sur le piano roll. */
+  auditionBassNote: (midi: number, velocity: number) => void
 
   /** Vrai pendant l'appel à `forceBassChordFallback`. */
   forcingChordFallback: boolean
@@ -170,6 +215,41 @@ function apercuBasse(get: () => RootStore, working: BassLine): void {
   }
 }
 
+/** Un état de la copie de travail, quelle que soit la nature éditée. */
+type Instantane = Transcription | BassLine
+
+/**
+ * Profondeur de l'historique.
+ *
+ * Deux cents gestes couvrent largement une séance de correction ; au-delà, le
+ * plus ancien s'oublie plutôt que de laisser la pile grandir sans fin sur un
+ * chant qu'on travaille toute la matinée.
+ */
+const HISTORIQUE_MAX = 200
+
+/**
+ * Le patch d'historique de toute mutation : l'état d'avant rejoint la pile, et
+ * le fil des « rétablir » se coupe — diverger d'un futur, c'est le perdre.
+ */
+function historiqueApres(get: () => RootStore, avant: Instantane) {
+  const pile = [...get().editPast, avant]
+  return {
+    editPast: pile.length > HISTORIQUE_MAX ? pile.slice(pile.length - HISTORIQUE_MAX) : pile,
+    editFuture: [] as Instantane[],
+  }
+}
+
+/** Le champ de copie de travail auquel cet instantané appartient. */
+function champDe(etat: Instantane) {
+  return etat instanceof Transcription ? { drumsWorking: etat } : { bassWorking: etat }
+}
+
+/** Reprogramme l'écoute en direct sur cet instantané, quelle qu'en soit la nature. */
+function apercuDe(get: () => RootStore, etat: Instantane): void {
+  if (etat instanceof Transcription) apercuBatterie(get, etat)
+  else apercuBasse(get, etat)
+}
+
 export const createKitSlice: StateCreator<RootStore, [], [], KitSlice> = (set, get) => ({
   transcriptions: [],
   drumSource: 'audio',
@@ -185,8 +265,12 @@ export const createKitSlice: StateCreator<RootStore, [], [], KitSlice> = (set, g
   drumsWorking: null,
   bassWorking: null,
   editingDirty: false,
+  editPast: [],
+  editFuture: [],
+  editOrigin: null,
   savingEdit: false,
   comparing: false,
+  mutedDrumPieces: new Set(),
   forcingChordFallback: false,
   chordFallbackError: null,
 
@@ -214,6 +298,16 @@ export const createKitSlice: StateCreator<RootStore, [], [], KitSlice> = (set, g
       // Le graphe du chant précédent emporte son câblage d'écoute comparée ;
       // le drapeau doit le suivre, sinon le bouton se croirait encore enfoncé.
       comparing: false,
+      // Même règle : le kit du chant précédent disparaît avec lui, coupures
+      // comprises. Les garder ferait taire une pièce du chant suivant sans
+      // qu'aucun bouton ne le montre plus enfoncé.
+      mutedDrumPieces: new Set(),
+      // L'historique d'édition retient des transcriptions entières : le laisser
+      // vivre après un changement de chant garderait en mémoire les frappes de
+      // tout un culte, et proposerait d'annuler vers un morceau qu'on a quitté.
+      editPast: [],
+      editFuture: [],
+      editOrigin: null,
     })
 
     try {
@@ -318,7 +412,12 @@ export const createKitSlice: StateCreator<RootStore, [], [], KitSlice> = (set, g
       // changement de kit dans les réglages doit prendre au prochain
       // basculement, sans redémarrer l'application.
       const kit = kitParId(get().settings.drum_kit)
-      if (await audioEngine.enableDrumKit(aJouer, kit)) set({ drumSource: 'kit' })
+      if (await audioEngine.enableDrumKit(aJouer, kit)) {
+        set({ drumSource: 'kit' })
+        // Le moteur vient de se monter à neuf : les coupures déjà choisies
+        // dans l'éditeur ne l'ont pas encore atteint.
+        for (const piece of get().mutedDrumPieces) audioEngine.setDrumPieceMuted(piece, true)
+      }
     } catch (e) {
       console.error('Batterie transcrite indisponible', e)
     } finally {
@@ -377,7 +476,10 @@ export const createKitSlice: StateCreator<RootStore, [], [], KitSlice> = (set, g
       if (get().currentSongId !== currentSongId) return
       set({ drumsTranscription: batterie })
     }
-    set({ editingKind: 'drums', drumsWorking: batterie, editingDirty: false })
+    set({
+      editingKind: 'drums', drumsWorking: batterie, editingDirty: false,
+      editPast: [], editFuture: [], editOrigin: batterie,
+    })
   },
 
   openBassEditor: async () => {
@@ -390,14 +492,17 @@ export const createKitSlice: StateCreator<RootStore, [], [], KitSlice> = (set, g
       if (get().currentSongId !== currentSongId) return
       set({ bassTranscription: ligne })
     }
-    set({ editingKind: 'bass', bassWorking: ligne, editingDirty: false })
+    set({
+      editingKind: 'bass', bassWorking: ligne, editingDirty: false,
+      editPast: [], editFuture: [], editOrigin: ligne,
+    })
   },
 
   addDrumHit: (hit) => {
     const working = get().drumsWorking
     if (!working) return
     const apres = working.withHit(hit)
-    set({ drumsWorking: apres, editingDirty: true })
+    set({ drumsWorking: apres, editingDirty: true, ...historiqueApres(get, working) })
     apercuBatterie(get, apres)
   },
 
@@ -405,7 +510,7 @@ export const createKitSlice: StateCreator<RootStore, [], [], KitSlice> = (set, g
     const working = get().drumsWorking
     if (!working) return
     const apres = working.withoutHit(hit)
-    set({ drumsWorking: apres, editingDirty: true })
+    set({ drumsWorking: apres, editingDirty: true, ...historiqueApres(get, working) })
     apercuBatterie(get, apres)
   },
 
@@ -413,7 +518,15 @@ export const createKitSlice: StateCreator<RootStore, [], [], KitSlice> = (set, g
     const working = get().drumsWorking
     if (!working) return
     const apres = working.moved(hit, newTime)
-    set({ drumsWorking: apres, editingDirty: true })
+    set({ drumsWorking: apres, editingDirty: true, ...historiqueApres(get, working) })
+    apercuBatterie(get, apres)
+  },
+
+  setDrumHitVelocity: (hit, velocity) => {
+    const working = get().drumsWorking
+    if (!working) return
+    const apres = working.withVelocity(hit, velocity)
+    set({ drumsWorking: apres, editingDirty: true, ...historiqueApres(get, working) })
     apercuBatterie(get, apres)
   },
 
@@ -421,7 +534,7 @@ export const createKitSlice: StateCreator<RootStore, [], [], KitSlice> = (set, g
     const working = get().bassWorking
     if (!working) return
     const apres = working.withNote(note)
-    set({ bassWorking: apres, editingDirty: true })
+    set({ bassWorking: apres, editingDirty: true, ...historiqueApres(get, working) })
     apercuBasse(get, apres)
   },
 
@@ -429,7 +542,7 @@ export const createKitSlice: StateCreator<RootStore, [], [], KitSlice> = (set, g
     const working = get().bassWorking
     if (!working) return
     const apres = working.withoutNote(note)
-    set({ bassWorking: apres, editingDirty: true })
+    set({ bassWorking: apres, editingDirty: true, ...historiqueApres(get, working) })
     apercuBasse(get, apres)
   },
 
@@ -437,14 +550,98 @@ export const createKitSlice: StateCreator<RootStore, [], [], KitSlice> = (set, g
     const working = get().bassWorking
     if (!working) return
     const apres = working.moved(note, newTime, newMidi)
-    set({ bassWorking: apres, editingDirty: true })
+    set({ bassWorking: apres, editingDirty: true, ...historiqueApres(get, working) })
     apercuBasse(get, apres)
+  },
+
+  setBassNoteVelocity: (note, velocity) => {
+    const working = get().bassWorking
+    if (!working) return
+    const apres = working.withVelocity(note, velocity)
+    set({ bassWorking: apres, editingDirty: true, ...historiqueApres(get, working) })
+    apercuBasse(get, apres)
+  },
+
+  /**
+   * Coller une mesure dans une autre.
+   *
+   * Rien n'est empilé quand le modèle rend la même instance — mesures qui se
+   * recouvrent, bornes vides : un « annuler » qui ne défait rien serait pire
+   * qu'absent, puisqu'il faudrait le presser deux fois pour remonter le geste
+   * précédent.
+   */
+  copyBarToBar: (source, cible) => {
+    const { editingKind } = get()
+    if (editingKind === 'drums') {
+      const working = get().drumsWorking
+      if (!working) return
+      const apres = working.withBarCopied(source, cible)
+      if (apres === working) return
+      set({ drumsWorking: apres, editingDirty: true, ...historiqueApres(get, working) })
+      apercuBatterie(get, apres)
+    } else if (editingKind === 'bass') {
+      const working = get().bassWorking
+      if (!working) return
+      const apres = working.withBarCopied(source, cible)
+      if (apres === working) return
+      set({ bassWorking: apres, editingDirty: true, ...historiqueApres(get, working) })
+      apercuBasse(get, apres)
+    }
+  },
+
+  /**
+   * Annuler.
+   *
+   * Reprogramme l'écoute sur l'état restauré : sans cela, la lecture
+   * continuerait de jouer ce qu'on vient d'annuler, et l'oreille jugerait une
+   * correction qui n'existe plus. `editingDirty` se recalcule contre
+   * `editOrigin` plutôt que de rester vrai — annuler jusqu'au point de départ
+   * doit rendre le bouton Enregistrer inerte, puisqu'il n'y a plus rien à
+   * enregistrer.
+   */
+  undoTranscriptionEdit: () => {
+    const { editingKind, editPast, editFuture, editOrigin } = get()
+    if (!editingKind || editPast.length === 0) return
+    const courante = editingKind === 'drums' ? get().drumsWorking : get().bassWorking
+    if (!courante) return
+
+    const restauree = editPast[editPast.length - 1]
+    set({
+      ...champDe(restauree),
+      editPast: editPast.slice(0, -1),
+      editFuture: [...editFuture, courante],
+      editingDirty: restauree !== editOrigin,
+    })
+    apercuDe(get, restauree)
+  },
+
+  /** Rétablir. Miroir exact de `undoTranscriptionEdit`. */
+  redoTranscriptionEdit: () => {
+    const { editingKind, editPast, editFuture, editOrigin } = get()
+    if (!editingKind || editFuture.length === 0) return
+    const courante = editingKind === 'drums' ? get().drumsWorking : get().bassWorking
+    if (!courante) return
+
+    const retablie = editFuture[editFuture.length - 1]
+    set({
+      ...champDe(retablie),
+      editPast: [...editPast, courante],
+      editFuture: editFuture.slice(0, -1),
+      editingDirty: retablie !== editOrigin,
+    })
+    apercuDe(get, retablie)
   },
 
   /**
    * Enregistre la copie de travail. Le serveur range toujours `source: manual` ;
    * ce n'est qu'après ce PUT que `drumsTranscription`/`bassTranscription` — ce
    * que le reste de l'appli lit — adoptent la correction.
+   *
+   * L'historique **survit** à l'enregistrement : seul `editOrigin` avance,
+   * jusqu'à ce qui vient d'être rangé. Annuler après avoir enregistré remonte
+   * donc avant l'enregistrement et redonne un bouton Enregistrer actif, ce qui
+   * est le réflexe attendu de tout éditeur — vider les piles ferait de Ctrl+Z
+   * une touche morte pour la seule raison qu'on a sauvegardé.
    */
   saveTranscriptionEdit: async () => {
     const { currentSongId, editingKind } = get()
@@ -460,7 +657,10 @@ export const createKitSlice: StateCreator<RootStore, [], [], KitSlice> = (set, g
         )
         if (get().currentSongId !== currentSongId) return
         const enregistree = Transcription.fromDrums(payload)
-        set({ drumsTranscription: enregistree, drumsWorking: enregistree, editingDirty: false })
+        set({
+          drumsTranscription: enregistree, drumsWorking: enregistree,
+          editingDirty: false, editOrigin: enregistree,
+        })
       } else {
         const working = get().bassWorking
         if (!working) return
@@ -469,7 +669,10 @@ export const createKitSlice: StateCreator<RootStore, [], [], KitSlice> = (set, g
         )
         if (get().currentSongId !== currentSongId) return
         const enregistree = BassLine.from(payload)
-        set({ bassTranscription: enregistree, bassWorking: enregistree, editingDirty: false })
+        set({
+          bassTranscription: enregistree, bassWorking: enregistree,
+          editingDirty: false, editOrigin: enregistree,
+        })
       }
 
       // Rafraîchit l'inventaire pour que la tranche de mixage annonce tout de
@@ -493,7 +696,14 @@ export const createKitSlice: StateCreator<RootStore, [], [], KitSlice> = (set, g
       const payload = await api.forceBassChordFallback(currentSongId)
       if (get().currentSongId !== currentSongId) return
       const enregistree = BassLine.from(payload)
-      set({ bassTranscription: enregistree, bassWorking: enregistree, editingDirty: false })
+      // Le filet remplace la ligne entière sans autre confirmation que le clic :
+      // c'est précisément le geste qu'il faut pouvoir défaire d'un Ctrl+Z.
+      const remplacee = get().bassWorking
+      set({
+        bassTranscription: enregistree, bassWorking: enregistree,
+        editingDirty: false, editOrigin: enregistree,
+        ...(remplacee ? historiqueApres(get, remplacee) : {}),
+      })
       // `from` rend `null` sur un payload inexploitable : il n'y a alors rien à
       // faire entendre, et le stem audio reste ce qui sonne.
       if (enregistree) apercuBasse(get, enregistree)
@@ -544,6 +754,23 @@ export const createKitSlice: StateCreator<RootStore, [], [], KitSlice> = (set, g
     set({ comparing: true })
   },
 
+  toggleDrumPieceMute: (piece) => {
+    const coupees = new Set(get().mutedDrumPieces)
+    const coupee = coupees.has(piece)
+    if (coupee) coupees.delete(piece)
+    else coupees.add(piece)
+    set({ mutedDrumPieces: coupees })
+    get().audioEngine.setDrumPieceMuted(piece, !coupee)
+  },
+
+  auditionDrumPiece: (piece, velocity) => {
+    get().audioEngine.auditionDrumPiece(piece, velocity)
+  },
+
+  auditionBassNote: (midi, velocity) => {
+    get().audioEngine.auditionBassNote(midi, velocity)
+  },
+
   closeTranscriptionEditor: () => {
     const { editingKind, editingDirty, drumsTranscription, bassTranscription } = get()
     if (get().comparing) {
@@ -556,6 +783,7 @@ export const createKitSlice: StateCreator<RootStore, [], [], KitSlice> = (set, g
     }
     set({
       editingKind: null, drumsWorking: null, bassWorking: null, editingDirty: false,
+      editPast: [], editFuture: [], editOrigin: null,
       comparing: false, chordFallbackError: null,
     })
   },

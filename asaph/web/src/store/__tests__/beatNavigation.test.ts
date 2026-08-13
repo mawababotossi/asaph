@@ -97,6 +97,15 @@ describe('grille du chant', () => {
     store.getState().resetTempo()
     expect(store.getState().beatGrid!.nextBoundary(1.5, 'bar')).toBe(2)
   })
+
+  it('borne la vitesse à moitié tempo, plancher voulu pour corriger à l’oreille', async () => {
+    await store.getState().loadSong(chantAvecGrille())
+    await attendrePret(store)
+
+    store.getState().setTempoAdjustment(0.1)
+
+    expect(store.getState().tempoAdjustment).toBe(0.5)
+  })
 })
 
 describe('saut à la prochaine mesure', () => {

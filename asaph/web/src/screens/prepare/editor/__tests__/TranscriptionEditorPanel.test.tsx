@@ -15,10 +15,11 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { BassLine } from '../../../../audio/BassLine'
 import { BeatGrid } from '../../../../audio/BeatGrid'
 import { Transcription } from '../../../../audio/Transcription'
 import { usePlayerStore } from '../../../../store/playerStore'
-import { makeBeatGrid, makeDrumsTranscription } from '../../../../test/factories'
+import { makeBassTranscription, makeBeatGrid, makeDrumsTranscription } from '../../../../test/factories'
 import { TranscriptionEditorPanel } from '../TranscriptionEditorPanel'
 
 const seek = vi.fn()
@@ -27,6 +28,15 @@ const setCustomLoop = vi.fn()
 const setLoopMode = vi.fn()
 const setDrumSource = vi.fn()
 const setComparing = vi.fn()
+const setTempoAdjustment = vi.fn()
+const auditionDrumPiece = vi.fn()
+const auditionBassNote = vi.fn()
+const undoTranscriptionEdit = vi.fn()
+const redoTranscriptionEdit = vi.fn()
+const setDrumHitVelocity = vi.fn()
+const setBassNoteVelocity = vi.fn()
+const moveBassNote = vi.fn()
+const copyBarToBar = vi.fn()
 
 /** 120 BPM en 4/4 sur seize secondes : huit mesures de deux secondes. */
 const DUREE = 16
@@ -37,6 +47,8 @@ function armer(patch: Partial<ReturnType<typeof usePlayerStore.getState>> = {}):
     drumsWorking: Transcription.fromDrums(makeDrumsTranscription()),
     bassWorking: null,
     editingDirty: false,
+    editPast: [],
+    editFuture: [],
     savingEdit: false,
     drumSource: 'audio',
     kitLoading: false,
@@ -47,12 +59,22 @@ function armer(patch: Partial<ReturnType<typeof usePlayerStore.getState>> = {}):
     currentTime: 0,
     isPlaying: false,
     loopMode: 'off',
+    tempoAdjustment: 1,
     seek,
     togglePlay,
     setCustomLoop,
     setLoopMode,
     setDrumSource,
     setComparing,
+    setTempoAdjustment,
+    auditionDrumPiece,
+    auditionBassNote,
+    undoTranscriptionEdit,
+    redoTranscriptionEdit,
+    setDrumHitVelocity,
+    setBassNoteVelocity,
+    moveBassNote,
+    copyBarToBar,
     ...patch,
   })
 }
@@ -74,6 +96,15 @@ beforeEach(() => {
   setLoopMode.mockClear()
   setDrumSource.mockReset().mockResolvedValue(undefined)
   setComparing.mockReset().mockResolvedValue(undefined)
+  setTempoAdjustment.mockReset()
+  auditionDrumPiece.mockClear()
+  auditionBassNote.mockClear()
+  undoTranscriptionEdit.mockClear()
+  redoTranscriptionEdit.mockClear()
+  setDrumHitVelocity.mockClear()
+  setBassNoteVelocity.mockClear()
+  moveBassNote.mockClear()
+  copyBarToBar.mockClear()
   armer()
 })
 
@@ -160,6 +191,299 @@ describe('écouter ce qu’on corrige', () => {
 
     expect(setComparing).toHaveBeenCalledWith(false)
     expect(setDrumSource).toHaveBeenCalledWith('audio')
+  })
+})
+
+describe('la vitesse de lecture', () => {
+  it('propose trois vitesses, cent pour cent enfoncé par défaut', () => {
+    render(<TranscriptionEditorPanel />)
+
+    expect(screen.getByRole('button', { name: '100%' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: '75%' })).toHaveAttribute('aria-pressed', 'false')
+    expect(screen.getByRole('button', { name: '50%' })).toHaveAttribute('aria-pressed', 'false')
+  })
+
+  it('choisir une vitesse passe par le même réglage que le tempo du culte', () => {
+    render(<TranscriptionEditorPanel />)
+
+    fireEvent.click(screen.getByRole('button', { name: '50%' }))
+
+    expect(setTempoAdjustment).toHaveBeenCalledWith(0.5)
+  })
+
+  it('montre la vitesse en cours enfoncée', () => {
+    armer({ tempoAdjustment: 0.75 })
+    render(<TranscriptionEditorPanel />)
+
+    expect(screen.getByRole('button', { name: '75%' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: '100%' })).toHaveAttribute('aria-pressed', 'false')
+  })
+})
+
+describe('l’aperçu au clic', () => {
+  it('joue la pièce à sa vélocité d’origine en retirant une frappe', () => {
+    render(<TranscriptionEditorPanel />)
+
+    // La grosse caisse au tout premier pas : une frappe posée à 104, dans
+    // `makeDrumsTranscription`.
+    fireEvent.click(casesDeLaGrosseCaisse()[0])
+
+    expect(auditionDrumPiece).toHaveBeenCalledWith('kick', 104)
+  })
+
+  it('joue la pièce à la vélocité par défaut en posant une frappe', () => {
+    render(<TranscriptionEditorPanel />)
+
+    // Le deuxième pas de la grosse caisse est vide sur ce chant de test.
+    fireEvent.click(casesDeLaGrosseCaisse()[1])
+
+    expect(auditionDrumPiece).toHaveBeenCalledWith('kick', 100)
+  })
+
+  it('fait de même sur le piano roll de basse', () => {
+    armer({
+      editingKind: 'bass',
+      bassWorking: BassLine.from(makeBassTranscription()),
+    })
+    render(<TranscriptionEditorPanel />)
+
+    // Mi1, premier pas : une note posée à 100, dans `makeBassTranscription`.
+    fireEvent.click(screen.getByRole('button', { name: /^Mi1, mesure 1, pas 1,/ }))
+    expect(auditionBassNote).toHaveBeenCalledWith(28, 100)
+
+    // Fa1 n’apparaît jamais dans ce chant : la case est vide.
+    fireEvent.click(screen.getByRole('button', { name: /^Fa1, mesure 1, pas 1,/ }))
+    expect(auditionBassNote).toHaveBeenCalledWith(29, 100)
+  })
+})
+
+describe('copier une mesure dans une autre', () => {
+  it('n’offre à coller nulle part tant que rien n’est copié', () => {
+    render(<TranscriptionEditorPanel />)
+
+    expect(screen.getAllByRole('button', { name: /^Copier la mesure/ })).toHaveLength(4)
+    expect(screen.queryByRole('button', { name: /^Coller/ })).not.toBeInTheDocument()
+  })
+
+  it('propose de coller partout ailleurs dès qu’une mesure est copiée', () => {
+    render(<TranscriptionEditorPanel />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Copier la mesure 1' }))
+
+    // Les trois autres mesures de la page ; la source, elle, reste marquée.
+    expect(screen.getAllByRole('button', { name: /^Coller dans la mesure/ })).toHaveLength(3)
+    expect(screen.getByRole('button', { name: 'Ne plus copier la mesure 1' })).toBeInTheDocument()
+  })
+
+  it('colle avec les bornes des deux mesures, en secondes', () => {
+    render(<TranscriptionEditorPanel />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Copier la mesure 1' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Coller dans la mesure 3' }))
+
+    // Deux secondes par mesure à 120 BPM en 4/4.
+    expect(copyBarToBar).toHaveBeenCalledWith([0, 2], [4, 6])
+  })
+
+  it('garde le presse-papiers après un collage : cinq mesures, cinq clics', () => {
+    render(<TranscriptionEditorPanel />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Copier la mesure 1' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Coller dans la mesure 2' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Coller dans la mesure 3' }))
+
+    expect(copyBarToBar).toHaveBeenNthCalledWith(1, [0, 2], [2, 4])
+    expect(copyBarToBar).toHaveBeenNthCalledWith(2, [0, 2], [4, 6])
+  })
+
+  it('survit au feuilletage — c’est tout l’intérêt de la chose', () => {
+    render(<TranscriptionEditorPanel />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Copier la mesure 1' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Page suivante' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Coller dans la mesure 5' }))
+
+    expect(copyBarToBar).toHaveBeenCalledWith([0, 2], [8, 10])
+  })
+
+  it('recliquer la mesure copiée annule la copie', () => {
+    render(<TranscriptionEditorPanel />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Copier la mesure 1' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Ne plus copier la mesure 1' }))
+
+    expect(screen.queryByRole('button', { name: /^Coller/ })).not.toBeInTheDocument()
+  })
+
+  it('vide le presse-papiers en passant à la basse : les instants n’y disent plus la même chose', () => {
+    render(<TranscriptionEditorPanel />)
+    fireEvent.click(screen.getByRole('button', { name: 'Copier la mesure 1' }))
+
+    act(() => armer({ editingKind: 'bass', bassWorking: BassLine.from(makeBassTranscription()) }))
+
+    expect(screen.queryByRole('button', { name: /^Coller/ })).not.toBeInTheDocument()
+  })
+})
+
+describe('doser une nuance à la molette', () => {
+  /** La case de la grosse caisse frappée à 104 dans `makeDrumsTranscription`. */
+  function premiereFrappe(): HTMLElement {
+    return casesDeLaGrosseCaisse()[0]
+  }
+
+  it('monte la force d’un cran, et la fait entendre aussitôt', () => {
+    render(<TranscriptionEditorPanel />)
+
+    fireEvent.wheel(premiereFrappe(), { deltaY: -1 })
+
+    expect(setDrumHitVelocity).toHaveBeenCalledWith(
+      expect.objectContaining({ piece: 'kick', velocity: 104 }),
+      109,
+    )
+    expect(auditionDrumPiece).toHaveBeenCalledWith('kick', 109)
+  })
+
+  it('la descend dans l’autre sens', () => {
+    render(<TranscriptionEditorPanel />)
+
+    fireEvent.wheel(premiereFrappe(), { deltaY: 1 })
+
+    expect(setDrumHitVelocity).toHaveBeenCalledWith(expect.anything(), 99)
+  })
+
+  it('ne dépasse pas la force maximale', () => {
+    armer({
+      drumsWorking: Transcription.fromDrums(
+        makeDrumsTranscription({ data: { pieces: ['kick'], hits: [[0, 0, 125]] } }),
+      ),
+    })
+    render(<TranscriptionEditorPanel />)
+
+    fireEvent.wheel(premiereFrappe(), { deltaY: -1 })
+
+    expect(setDrumHitVelocity).toHaveBeenCalledWith(expect.anything(), 127)
+  })
+
+  it('n’a rien à doser sur une case vide', () => {
+    render(<TranscriptionEditorPanel />)
+
+    // Le deuxième pas de la grosse caisse : rien n'y est frappé.
+    fireEvent.wheel(casesDeLaGrosseCaisse()[1], { deltaY: -1 })
+
+    expect(setDrumHitVelocity).not.toHaveBeenCalled()
+    expect(auditionDrumPiece).not.toHaveBeenCalled()
+  })
+
+  it('dose aussi une note de basse', () => {
+    armer({ editingKind: 'bass', bassWorking: BassLine.from(makeBassTranscription()) })
+    render(<TranscriptionEditorPanel />)
+
+    fireEvent.wheel(screen.getByRole('button', { name: /^Mi1, mesure 1, pas 1,/ }), { deltaY: -1 })
+
+    expect(setBassNoteVelocity).toHaveBeenCalledWith(
+      expect.objectContaining({ midi: 28, velocity: 100 }),
+      105,
+    )
+    expect(auditionBassNote).toHaveBeenCalledWith(28, 105)
+  })
+})
+
+describe('rattraper une octave de basse', () => {
+  beforeEach(() => {
+    armer({ editingKind: 'bass', bassWorking: BassLine.from(makeBassTranscription()) })
+  })
+
+  function miGrave(): HTMLElement {
+    return screen.getByRole('button', { name: /^Mi1, mesure 1, pas 1,/ })
+  }
+
+  it('monte la note d’une octave à la molette, Alt enfoncé — sans la déplacer', () => {
+    render(<TranscriptionEditorPanel />)
+
+    fireEvent.wheel(miGrave(), { deltaY: -1, altKey: true })
+
+    const [note, instant, hauteur] = moveBassNote.mock.calls[0]
+    expect(hauteur).toBe(40)
+    expect(instant).toBe(note.time)
+    expect(auditionBassNote).toHaveBeenCalledWith(40, 100)
+  })
+
+  it('la descend d’une octave dans l’autre sens', () => {
+    render(<TranscriptionEditorPanel />)
+
+    fireEvent.wheel(miGrave(), { deltaY: 1, altKey: true })
+
+    expect(moveBassNote.mock.calls[0][2]).toBe(16)
+  })
+
+  it('offre le même geste au clavier, seul chemin sans souris', () => {
+    render(<TranscriptionEditorPanel />)
+
+    fireEvent.keyDown(miGrave(), { key: 'PageUp' })
+
+    expect(moveBassNote.mock.calls[0][2]).toBe(40)
+  })
+
+  it('ne transpose pas une case vide', () => {
+    render(<TranscriptionEditorPanel />)
+
+    fireEvent.wheel(screen.getByRole('button', { name: /^Fa1, mesure 1, pas 1,/ }), {
+      deltaY: -1,
+      altKey: true,
+    })
+
+    expect(moveBassNote).not.toHaveBeenCalled()
+  })
+})
+
+describe('annuler et rétablir', () => {
+  /** Un instantané quelconque : le panneau ne lit que la longueur des piles. */
+  const instantane = Transcription.fromDrums(makeDrumsTranscription())!
+
+  it('n’offre rien à annuler sur une correction qu’on vient d’ouvrir', () => {
+    render(<TranscriptionEditorPanel />)
+
+    expect(screen.getByRole('button', { name: 'Annuler la dernière modification' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Rétablir' })).toBeDisabled()
+  })
+
+  it('annule au clic dès qu’il y a un geste derrière soi', () => {
+    armer({ editPast: [instantane] })
+    render(<TranscriptionEditorPanel />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Annuler la dernière modification' }))
+
+    expect(undoTranscriptionEdit).toHaveBeenCalledTimes(1)
+  })
+
+  it('rétablit au clic dès qu’il y a un geste devant soi', () => {
+    armer({ editFuture: [instantane] })
+    render(<TranscriptionEditorPanel />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Rétablir' }))
+
+    expect(redoTranscriptionEdit).toHaveBeenCalledTimes(1)
+  })
+
+  it('répond à Ctrl+Z et à Ctrl+Maj+Z', () => {
+    render(<TranscriptionEditorPanel />)
+
+    fireEvent.keyDown(window, { key: 'z', ctrlKey: true })
+    expect(undoTranscriptionEdit).toHaveBeenCalledTimes(1)
+    expect(redoTranscriptionEdit).not.toHaveBeenCalled()
+
+    fireEvent.keyDown(window, { key: 'z', ctrlKey: true, shiftKey: true })
+    expect(redoTranscriptionEdit).toHaveBeenCalledTimes(1)
+  })
+
+  it('laisse son propre historique à une zone de saisie', () => {
+    render(<TranscriptionEditorPanel />)
+
+    // Le sélecteur d'étendue est le seul champ du panneau ; c'est aussi le seul
+    // endroit où Ctrl+Z veut dire autre chose que « défaire ma correction ».
+    fireEvent.keyDown(screen.getByLabelText('Étendue à corriger'), { key: 'z', ctrlKey: true })
+
+    expect(undoTranscriptionEdit).not.toHaveBeenCalled()
   })
 })
 

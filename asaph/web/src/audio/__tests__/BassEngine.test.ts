@@ -22,7 +22,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { makeBassTranscription } from '../../test/factories'
 import * as Tone from '../../test/mocks/tone'
 import type { Filter, Part, Sampler } from '../../test/mocks/tone'
-import { ATTAQUE, AVANCE, BassEngine, COUPURE_HZ, RELACHE } from '../BassEngine'
+import { ATTAQUE, AVANCE, BassEngine, COUPURE_HZ, DUREE_AUDITION, RELACHE } from '../BassEngine'
 import { BassLine } from '../BassLine'
 import { BASSE_FINGER, urlsDeLaBasse } from '../basses'
 import { resetKitBuffers } from '../kitBuffers'
@@ -34,8 +34,34 @@ beforeEach(() => {
 
 const ligne = () => BassLine.from(makeBassTranscription())!
 
+/**
+ * Vrai pour un nœud dont la chaîne rejoint la destination — donc pour
+ * `previewSampler`/`previewFiltre`, branchés sur `previewOutput.toDestination()`,
+ * et faux pour leurs homologues de lecture, dont `output` reste flottant tant
+ * que rien ne l'attache au canal `bass`. Un repère plus sûr que l'ordre de
+ * création depuis que le montage crée deux voix par instrument.
+ */
+function meneALaDestination(noeud: { connections: unknown[] }, profondeur = 5): boolean {
+  if (profondeur === 0) return false
+  return noeud.connections.some((suivant) => {
+    if (suivant === 'destination') return true
+    if (typeof suivant !== 'object' || suivant === null || !('connections' in suivant)) return false
+    return meneALaDestination(suivant as { connections: unknown[] }, profondeur - 1)
+  })
+}
+
 function sampler(): Sampler {
-  return Tone.toneRegistry().instances<Sampler>('Sampler')[0]
+  return Tone.toneRegistry()
+    .instances<Sampler>('Sampler')
+    .filter((s) => !meneALaDestination(s))[0]
+}
+
+function previewSampler(): Sampler {
+  // `.filter(meneALaDestination)` passerait l'index d'`Array.filter` en second
+  // argument, écrasant `profondeur` — d'où l'arrow explicite à un seul argument.
+  return Tone.toneRegistry()
+    .instances<Sampler>('Sampler')
+    .filter((s) => meneALaDestination(s))[0]
 }
 
 type Evenement = { time: number; duration: number; midi: number; velocity: number }
@@ -51,10 +77,11 @@ function hz(midi: number): number {
 }
 
 describe('montage', () => {
-  it('monte un seul sampler, avec une prise par demi-ton', async () => {
+  it('monte un seul sampler de lecture, avec une prise par demi-ton', async () => {
     const moteur = await BassEngine.monter(BASSE_FINGER)
 
-    expect(Tone.toneRegistry().instances<Sampler>('Sampler')).toHaveLength(1)
+    // Un second sampler existe pour l'aperçu au clic — voir `meneALaDestination`.
+    expect(Tone.toneRegistry().instances<Sampler>('Sampler')).toHaveLength(2)
     expect(sampler().notes).toEqual(BASSE_FINGER.notes.map((n) => String(n.midi)))
     expect(moteur.playable).toBe(true)
     expect(moteur.missing).toEqual([])
@@ -85,12 +112,15 @@ describe('montage', () => {
   it('voile le haut du spectre entre le sampler et la sortie', async () => {
     const moteur = await BassEngine.monter(BASSE_FINGER)
 
+    // Un second filtre existe pour l'aperçu au clic, avec le même réglage.
     const filtres = Tone.toneRegistry().instances<Filter>('Filter')
-    expect(filtres).toHaveLength(1)
-    expect(filtres[0].reglages).toMatchObject({
-      type: 'lowpass',
-      frequency: COUPURE_HZ,
-    })
+    expect(filtres).toHaveLength(2)
+    for (const filtre of filtres) {
+      expect(filtre.reglages).toMatchObject({
+        type: 'lowpass',
+        frequency: COUPURE_HZ,
+      })
+    }
     expect(moteur.playable).toBe(true)
   })
 
@@ -236,6 +266,36 @@ describe('jeu', () => {
     partCourante().jouerA(0, 0.1)
 
     expect(sampler().frappes[0].note).toBeCloseTo(hz(28), 6)
+  })
+})
+
+describe('aperçu au clic', () => {
+  it('joue la note sur l’instant, avec une durée fixe et hors grille', async () => {
+    const moteur = await BassEngine.monter(BASSE_FINGER)
+
+    moteur.auditionner(28, 100)
+
+    expect(previewSampler().frappes).toEqual([
+      { note: hz(28), duration: DUREE_AUDITION, time: 0, velocity: 100 / 127 },
+    ])
+  })
+
+  it('ne passe jamais par le sampler de lecture, branché au canal `bass`', async () => {
+    const moteur = await BassEngine.monter(BASSE_FINGER)
+
+    moteur.auditionner(28, 100)
+
+    expect(sampler().frappes).toEqual([])
+  })
+
+  it('reste muette sans sampler jouable', async () => {
+    for (const url of urlsDeLaBasse(BASSE_FINGER)) Tone.failToneLoad(url)
+    const moteur = await BassEngine.monter(BASSE_FINGER)
+
+    // Ne doit pas lever, faute de sampler à qui parler.
+    moteur.auditionner(28, 100)
+
+    expect(moteur.playable).toBe(false)
   })
 })
 

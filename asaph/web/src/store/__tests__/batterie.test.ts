@@ -56,6 +56,7 @@ function moteurQuiAccepte(): void {
       enableDrumKit: vi.fn().mockResolvedValue(true),
       disableDrumKit: vi.fn(),
       setDrumComparison: vi.fn(),
+      setDrumPieceMuted: vi.fn(),
     } as unknown as RootStore['audioEngine'],
   })
 }
@@ -279,6 +280,49 @@ describe('écoute comparée', () => {
 
     expect(store.getState().comparing).toBe(false)
     expect(store.getState().audioEngine.setDrumComparison).toHaveBeenLastCalledWith(false)
+  })
+})
+
+describe('coupure d’une pièce du kit', () => {
+  it('coupe et rétablit, et le fait savoir au moteur', () => {
+    moteurQuiAccepte()
+    store.getState().toggleDrumPieceMute('hihat')
+
+    expect(store.getState().mutedDrumPieces).toEqual(new Set(['hihat']))
+    expect(store.getState().audioEngine.setDrumPieceMuted).toHaveBeenCalledWith('hihat', true)
+
+    store.getState().toggleDrumPieceMute('hihat')
+
+    expect(store.getState().mutedDrumPieces).toEqual(new Set())
+    expect(store.getState().audioEngine.setDrumPieceMuted).toHaveBeenLastCalledWith('hihat', false)
+  })
+
+  it('n’efface pas les autres coupures en cours', () => {
+    moteurQuiAccepte()
+    store.getState().toggleDrumPieceMute('hihat')
+    store.getState().toggleDrumPieceMute('crash')
+
+    expect(store.getState().mutedDrumPieces).toEqual(new Set(['hihat', 'crash']))
+  })
+
+  it('survit à un remontage du kit : la coupure choisie dans l’éditeur suit', async () => {
+    // La pièce est coupée avant même le premier passage sur le kit ; le
+    // basculement qui monte le moteur doit la lui transmettre, sans quoi un
+    // clic fait avant d'écouter serait silencieusement oublié.
+    moteurQuiAccepte()
+    store.getState().toggleDrumPieceMute('hihat')
+
+    await store.getState().setDrumSource('kit')
+
+    expect(store.getState().audioEngine.setDrumPieceMuted).toHaveBeenCalledWith('hihat', true)
+  })
+
+  it('se remet à zéro au chargement d’un nouveau chant', async () => {
+    store.getState().toggleDrumPieceMute('hihat')
+
+    await store.getState().loadTranscriptions('song-2')
+
+    expect(store.getState().mutedDrumPieces).toEqual(new Set())
   })
 })
 

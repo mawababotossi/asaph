@@ -874,6 +874,24 @@ export class AudioEngine {
     this.currentGraph?.setChannelComparison(CANAL_BATTERIE, actif)
   }
 
+  /**
+   * Coupe ou rétablit une pièce du kit rejoué (charleston, tom...), sans
+   * quitter le canal `drums`. Sans effet tant qu'aucun kit n'est monté — c'est
+   * à l'appelant de réappliquer les coupures en cours après un `enableDrumKit`.
+   */
+  setDrumPieceMuted(piece: string, muted: boolean): void {
+    this.kit?.setPieceMuted(piece, muted)
+  }
+
+  /**
+   * Aperçu immédiat d'une pièce du kit, hors grille — voir
+   * `KitEngine.auditionner`. Sans effet tant qu'aucun kit n'est monté :
+   * éditer sans avoir basculé dessus reste muet, comme le reste de l'édition.
+   */
+  auditionDrumPiece(piece: string, velocity: number): void {
+    this.kit?.auditionner(piece, velocity)
+  }
+
   /** Reprogramme le kit dans le temps du Transport, à la vitesse courante. */
   private reprogrammerLaBatterie(): void {
     if (!this.kit) return
@@ -944,6 +962,11 @@ export class AudioEngine {
   /** Écoute comparée du canal `bass`. Même contrat que `setDrumComparison`. */
   setBassComparison(actif: boolean): void {
     this.currentGraph?.setChannelComparison(CANAL_BASSE, actif)
+  }
+
+  /** Aperçu immédiat d'une note de basse, hors grille — voir `BassEngine.auditionner`. */
+  auditionBassNote(midi: number, velocity: number): void {
+    this.bass?.auditionner(midi, velocity)
   }
 
   /** Reprogramme la basse dans le temps du Transport, à la vitesse courante. */

@@ -32,10 +32,30 @@ beforeEach(() => {
 
 const batterie = () => Transcription.fromDrums(makeDrumsTranscription())!
 
-/** Le sampler d'une pièce, retrouvé par l'ordre de montage du kit. */
+/**
+ * Distingue un sampler d'aperçu de son homologue de lecture : le premier se
+ * branche directement sur la destination (`previewOutput.toDestination()`),
+ * le second sur `output`, qui reste flottant tant que rien ne l'attache — un
+ * repère plus sûr que l'ordre de création depuis que le montage en crée deux
+ * par pièce.
+ */
+function estUnApercu(sampler: Sampler): boolean {
+  const cible = sampler.connections[0] as { connections: unknown[] } | undefined
+  return cible?.connections.includes('destination') ?? false
+}
+
+/** Le sampler de lecture d'une pièce, retrouvé par l'ordre de montage du kit. */
 function samplerDe(piece: string): Sampler {
   const rang = Object.keys(KIT_SYNTHETISE.pieces).indexOf(piece)
-  return Tone.toneRegistry().instances<Sampler>('Sampler')[rang]
+  return Tone.toneRegistry()
+    .instances<Sampler>('Sampler')
+    .filter((s) => !estUnApercu(s))[rang]
+}
+
+/** Le sampler d'aperçu d'une pièce — voir `estUnApercu`. */
+function previewSamplerDe(piece: string): Sampler {
+  const rang = Object.keys(KIT_SYNTHETISE.pieces).indexOf(piece)
+  return Tone.toneRegistry().instances<Sampler>('Sampler').filter(estUnApercu)[rang]
 }
 
 function partCourante(): Part<{ time: number; piece: string; velocity: number }> {
@@ -220,6 +240,67 @@ describe('frappe', () => {
       440 * Math.pow(2, (60 - 69) / 12),
       6,
     )
+  })
+})
+
+describe('coupure d’une pièce', () => {
+  it('n’envoie plus rien au sampler de la pièce coupée, sans toucher aux autres', async () => {
+    const kit = await KitEngine.monter(KIT_SYNTHETISE)
+    kit.setPieceMuted('hihat', true)
+    kit.schedule(batterie())
+    partCourante().jouerA(0, 1)
+
+    expect(samplerDe('hihat').frappes).toEqual([])
+    expect(samplerDe('kick').frappes.map((f) => f.time)).toEqual([0])
+    expect(samplerDe('snare').frappes.map((f) => f.time)).toEqual([0.5])
+  })
+
+  it('rétablit une pièce coupée', async () => {
+    const kit = await KitEngine.monter(KIT_SYNTHETISE)
+    kit.setPieceMuted('hihat', true)
+    kit.setPieceMuted('hihat', false)
+    kit.schedule(batterie())
+    partCourante().jouerA(0, 1)
+
+    expect(samplerDe('hihat').frappes.map((f) => f.time)).toEqual([0, 0.25, 0.5, 0.75])
+  })
+
+  it('expose les pièces coupées', async () => {
+    const kit = await KitEngine.monter(KIT_SYNTHETISE)
+
+    kit.setPieceMuted('hihat', true)
+    expect(kit.muted).toEqual(new Set(['hihat']))
+
+    kit.setPieceMuted('hihat', false)
+    expect(kit.muted).toEqual(new Set())
+  })
+})
+
+describe('aperçu au clic', () => {
+  it('frappe la pièce sur l’instant, à la vélocité donnée', async () => {
+    const kit = await KitEngine.monter(KIT_SYNTHETISE)
+
+    kit.auditionner('kick', 104)
+
+    expect(previewSamplerDe('kick').frappes).toHaveLength(1)
+    expect(previewSamplerDe('kick').frappes[0].velocity).toBeCloseTo(104 / 127, 6)
+  })
+
+  it('ne passe jamais par le sampler de lecture, branché au canal `drums`', async () => {
+    const kit = await KitEngine.monter(KIT_SYNTHETISE)
+
+    kit.auditionner('kick', 104)
+
+    expect(samplerDe('kick').frappes).toEqual([])
+  })
+
+  it('reste muet pour une pièce coupée', async () => {
+    const kit = await KitEngine.monter(KIT_SYNTHETISE)
+    kit.setPieceMuted('hihat', true)
+
+    kit.auditionner('hihat', 100)
+
+    expect(previewSamplerDe('hihat').frappes).toEqual([])
   })
 })
 
