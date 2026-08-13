@@ -589,6 +589,16 @@ export class Volume extends MockNode {
   }
 }
 
+/** Panoramique autonome — celui de l'écoute comparée, pas celui d'un PanVol. */
+export class Panner extends MockNode {
+  readonly pan: MockParam
+
+  constructor(pan = 0) {
+    super('Panner')
+    this.pan = new MockParam(pan)
+  }
+}
+
 /** Source de bruit du test de son. `type` est lu par les tests du pré-vol. */
 export class Noise extends MockNode {
   type: string

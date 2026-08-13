@@ -1,41 +1,47 @@
-import { SkipBack, SkipForward, Repeat } from 'lucide-react'
-import { usePlayerStore } from '../../store/playerStore'
+/**
+ * Le nav de la barre du haut : ◀ ↻ ▶, et ce qu'on est en train de jouer.
+ *
+ * Il suit le programme quand il y en a un en scène — les mêmes étapes, dans le
+ * même ordre que l'écran de scène — parce qu'il pose la même question, et que
+ * `useSectionNav` y répond déjà pour les deux régimes. Préparer un culte en
+ * parcourant des sections que personne ne jouera n'aurait aucun sens.
+ *
+ * S'y ajoute le verrou du déroulé : il ne vit pas sur la timeline, qui est trop
+ * étroite, mais ici, où il est visible depuis tous les onglets.
+ */
+
+import { Lock, Repeat, SkipBack, SkipForward, Unlock } from 'lucide-react'
 import { useCallback, useEffect } from 'react'
+
+import { usePlayerStore } from '../../store/playerStore'
+import { useSectionNav } from '../navigation'
 
 const FOCUS_RING = "focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d946ef]"
 
+const BOUTON = `h-6 w-6 bg-[#3a3a3a] hover:bg-[#4a4a4a] disabled:bg-[#2a2a2a] disabled:text-[#6b7280] disabled:cursor-not-allowed text-[#d1d5db] rounded-sm transition-colors flex items-center justify-center ${FOCUS_RING}`
+
 export function SectionNavControls() {
-  const sections = usePlayerStore(state => state.currentSongSections)
-  const activeSectionId = usePlayerStore(state => state.activeSectionId)
   const isLooping = usePlayerStore(state => state.isLooping)
-  const seekToSection = usePlayerStore(state => state.seekToSection)
   const toggleLoop = usePlayerStore(state => state.toggleLoop)
   const isReady = usePlayerStore(state => state.isReady)
+  const sections = usePlayerStore(state => state.currentSongSections)
   const queuedSectionId = usePlayerStore(state => state.queuedSectionId)
   const beatsUntilJump = usePlayerStore(state => state.beatsUntilJump)
+  const verrouille = usePlayerStore(state => state.programmeVerrouille)
+  const basculerVerrou = usePlayerStore(state => state.basculerVerrouProgramme)
 
-  // Find current section index
-  const currentIndex = sections.findIndex(s => s.id === activeSectionId)
-  const currentSection = currentIndex >= 0 ? sections[currentIndex] : null
+  const { pastilles, courante, precedente, suivante, peutReculer, peutAvancer } = useSectionNav()
+
+  const currentSection = courante?.section ?? null
+  // La section en file se cherche dans le chant entier : on peut l'avoir
+  // demandée hors du programme, et il faut quand même l'annoncer.
   const queuedSection = sections.find(s => s.id === queuedSectionId) ?? null
-  const canGoPrevious = currentIndex > 0
-  const canGoNext = currentIndex < sections.length - 1
-
-  const handlePrevious = useCallback(() => {
-    if (!canGoPrevious) return
-    seekToSection(sections[currentIndex - 1].id)
-  }, [canGoPrevious, sections, currentIndex, seekToSection])
-
-  const handleNext = useCallback(() => {
-    if (!canGoNext) return
-    seekToSection(sections[currentIndex + 1].id)
-  }, [canGoNext, sections, currentIndex, seekToSection])
+  // Un chant hors programme n'a rien à verrouiller : toutes ses sections sont
+  // jouables, et le cadenas ne voudrait rien dire.
+  const sousProgramme = pastilles.some(p => p.etapeId !== null)
 
   const handleLoop = useCallback(() => {
-    if (!currentSection) {
-      // TODO: Show toast "Select a section first"
-      return
-    }
+    if (!currentSection) return
     toggleLoop()
   }, [currentSection, toggleLoop])
 
@@ -50,12 +56,12 @@ export function SectionNavControls() {
       // [ or Shift+Left: Previous section
       if (e.key === '[' || (e.shiftKey && e.key === 'ArrowLeft')) {
         e.preventDefault()
-        handlePrevious()
+        precedente()
       }
       // ] or Shift+Right: Next section
       else if (e.key === ']' || (e.shiftKey && e.key === 'ArrowRight')) {
         e.preventDefault()
-        handleNext()
+        suivante()
       }
       // L: Toggle loop
       else if (e.key === 'l' || e.key === 'L') {
@@ -66,9 +72,9 @@ export function SectionNavControls() {
 
     window.addEventListener('keydown', handleKey)
     return () => window.removeEventListener('keydown', handleKey)
-  }, [handlePrevious, handleNext, handleLoop])
+  }, [precedente, suivante, handleLoop])
 
-  if (!isReady || sections.length === 0) {
+  if (!isReady || pastilles.length === 0) {
     return null
   }
 
@@ -76,10 +82,10 @@ export function SectionNavControls() {
     <div className="flex items-center gap-1">
       {/* Previous Section */}
       <button
-        onClick={handlePrevious}
-        disabled={!canGoPrevious}
+        onClick={precedente}
+        disabled={!peutReculer}
         aria-label="Previous Section"
-        className={`h-6 w-6 bg-[#3a3a3a] hover:bg-[#4a4a4a] disabled:bg-[#2a2a2a] disabled:text-[#6b7280] disabled:cursor-not-allowed text-[#d1d5db] rounded-sm transition-colors flex items-center justify-center ${FOCUS_RING}`}
+        className={BOUTON}
         title="Previous Section ([)"
       >
         <SkipBack className="w-3 h-3" />
@@ -103,14 +109,35 @@ export function SectionNavControls() {
 
       {/* Next Section */}
       <button
-        onClick={handleNext}
-        disabled={!canGoNext}
+        onClick={suivante}
+        disabled={!peutAvancer}
         aria-label="Next Section"
-        className={`h-6 w-6 bg-[#3a3a3a] hover:bg-[#4a4a4a] disabled:bg-[#2a2a2a] disabled:text-[#6b7280] disabled:cursor-not-allowed text-[#d1d5db] rounded-sm transition-colors flex items-center justify-center ${FOCUS_RING}`}
+        className={BOUTON}
         title="Next Section (])"
       >
         <SkipForward className="w-3 h-3" />
       </button>
+
+      {/* Verrou du déroulé */}
+      {sousProgramme && (
+        <button
+          onClick={basculerVerrou}
+          aria-label={verrouille ? 'Déverrouiller le déroulé' : 'Verrouiller le déroulé'}
+          aria-pressed={verrouille}
+          className={`ml-1 h-6 w-6 rounded-sm transition-colors flex items-center justify-center ${FOCUS_RING} ${
+            verrouille
+              ? 'bg-emerald-500/15 text-emerald-400 hover:bg-emerald-500/25'
+              : 'bg-[#3a3a3a] text-[#fbbf24] hover:bg-[#4a4a4a]'
+          }`}
+          title={
+            verrouille
+              ? 'Déroulé verrouillé — le culte suit son ordre ; cliquer pour éditer'
+              : 'Déroulé déverrouillé — un clic peut sortir de l’ordre programmé'
+          }
+        >
+          {verrouille ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}
+        </button>
+      )}
 
       {/* Saut armé : la même information que sur l'écran de scène, en plus
           discret. En préparation on la lit ; en culte on la voit du fond. */}

@@ -157,8 +157,34 @@ _CENTILE_VELOCITE = 95
 _TOLERANCE_GRILLE = 0.030
 
 
-def transcribe_drums(source: Path) -> dict:
-    """Transcrit un stem de batterie en frappes datées.
+def transcribe_drums(source: Path, *, methode: str = "bandes") -> dict:
+    """Transcrit un stem de batterie en frappes datées — dispatcher.
+
+    Délègue à `_transcribe_drums_bandes` (`methode="bandes"`, défaut) ou
+    `transcribe_drums_substems` (`methode="sous_stems"`), sur le modèle exact
+    de `transcribe_bass`. Toute valeur inconnue vaut `"bandes"` : un réglage
+    mal orthographié ne doit jamais faire échouer une transcription.
+
+    La voie par sous-stems est la seule qui rende une caisse claire ou un tom ;
+    elle demande `demucs` et ses poids, donc en pratique le notebook Colab —
+    voir `transcriber_drums_substems.py`. Quand elle ne rend rien (moteur
+    absent, séparation échouée, stem muet), on retombe sur l'analyse par
+    bandes : moins de pièces vaut mieux que pas de frappes du tout.
+    """
+    if methode == "sous_stems":
+        from .transcriber_drums_substems import transcribe_drums_substems
+
+        resultat = transcribe_drums_substems(source)
+        if resultat["hits"]:
+            return resultat
+        log.warning(
+            "Sous-stems indisponibles ou muets ; repli sur l'analyse par bandes."
+        )
+    return _transcribe_drums_bandes(source)
+
+
+def _transcribe_drums_bandes(source: Path) -> dict:
+    """Transcrit un stem de batterie en frappes datées, par bandes de fréquences.
 
     Retourne `{"pieces": [...], "hits": [[instant, index de pièce, vélocité]]}`,
     les instants en secondes depuis le début du chant et dans le temps du

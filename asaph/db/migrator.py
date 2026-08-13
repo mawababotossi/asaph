@@ -24,6 +24,7 @@ _MIGRATION_MODULES = [
     "asaph.db.migrations.v007_job_kind",
     "asaph.db.migrations.v008_lyrics",
     "asaph.db.migrations.v009_transcriptions",
+    "asaph.db.migrations.v010_programmes",
 ]
 
 

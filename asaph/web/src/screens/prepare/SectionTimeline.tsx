@@ -1,5 +1,20 @@
+/**
+ * La timeline des sections, en préparation.
+ *
+ * Quand un programme est en scène, elle continue de montrer **toutes** les
+ * sections du chant : c'est l'outil d'édition, et on ne redécoupe pas ce qu'on
+ * ne voit pas. Elle les hiérarchise, en revanche — les sections programmées
+ * portent leur rang dans le déroulé, les autres s'estompent — et le verrou
+ * décide de ce qu'un clic peut encore faire : rien sur une section hors
+ * programme, une simple sélection sur une section programmée. Cette règle vit
+ * dans `useSectionsDuChant`, que la forme d'onde partage : elle y échappait, et
+ * le geste refusé ici restait possible trois centimètres plus bas.
+ */
+
+import { Repeat } from 'lucide-react'
 import { useState, useRef, useEffect } from 'react'
 import { usePlayerStore } from '../../store/playerStore'
+import { useSectionsDuChant } from '../navigation'
 import type { SongSection } from '../../types'
 
 type DragState = {
@@ -26,12 +41,13 @@ export function SectionTimeline() {
   const selectedSectionId = usePlayerStore(state => state.selectedSectionId)
   const activeSectionId = usePlayerStore(state => state.activeSectionId)
   const queuedSectionId = usePlayerStore(state => state.queuedSectionId)
-  const queueSection = usePlayerStore(state => state.queueSection)
   const updateSection = usePlayerStore(state => state.updateSection)
   const addSection = usePlayerStore(state => state.addSection)
   const deleteSection = usePlayerStore(state => state.deleteSection)
   const cues = usePlayerStore(state => state.currentSongCues)
   const cuesEnabled = usePlayerStore(state => state.cuesEnabled)
+
+  const { rangs, geste, toucher } = useSectionsDuChant()
 
   const trackRef = useRef<HTMLDivElement>(null)
   const [drag, setDrag] = useState<DragState>(null)
@@ -95,6 +111,11 @@ export function SectionTimeline() {
 
   if (duration <= 0) return null
 
+  // Même règle que la grille de l'écran de scène : c'est le chant ouvert qui
+  // décide. Un chant absent du programme se prépare en entier — le contraire
+  // estomperait toutes ses sections sans en désigner aucune.
+  const sousProgramme = rangs.size > 0
+
   const startDrag = (e: React.MouseEvent, section: SongSection, mode: DragState extends null ? never : 'move' | 'resize-start' | 'resize-end') => {
     e.stopPropagation()
     e.preventDefault()
@@ -150,19 +171,30 @@ export function SectionTimeline() {
           const isActive = s.id === activeSectionId
           const isQueued = s.id === queuedSectionId
           const color = colorFor(s)
+          const programmee = rangs.get(s.id) ?? null
+          const horsProgramme = sousProgramme && !programmee
+          // Inerte : ni saut, ni glissement, ni menu. Le verrou ne se contente
+          // pas de `pointer-events-none` — un clavier ou un test atteindraient
+          // encore les gestionnaires.
+          const inerte = geste(s.id) === 'inerte'
 
           return (
             <div
               key={s.id}
               role="button"
-              tabIndex={0}
+              aria-label={s.label}
+              aria-disabled={inerte || undefined}
+              tabIndex={inerte ? -1 : 0}
               onKeyDown={(e) => {
+                if (inerte) return
                 if (e.key === 'Enter' || e.key === ' ') {
                   e.preventDefault()
-                  queueSection(s.id)
+                  toucher(s.id)
                 }
               }}
-              className={`absolute top-0 bottom-0 rounded-sm flex items-center cursor-grab transition-shadow ${FOCUS_RING} focus-visible:ring-inset ${
+              className={`absolute top-0 bottom-0 rounded-sm flex items-center transition-shadow ${FOCUS_RING} focus-visible:ring-inset ${
+                inerte ? 'pointer-events-none' : 'cursor-grab'
+              } ${
                 isQueued ? 'ring-1 ring-emerald-400/50 z-20' : isSelected ? 'ring-1 ring-white/40 z-20' : isActive ? 'ring-1 ring-white/20 z-10' : 'z-0'
               }`}
               style={{
@@ -170,25 +202,57 @@ export function SectionTimeline() {
                 width: `${width}%`,
                 backgroundColor: color + '35',
                 border: `1px solid ${color}50`,
+                // Estompées, pas cachées : on ne redécoupe pas ce qu'on ne voit
+                // pas, et c'est là qu'on va chercher la section à ajouter.
+                opacity: horsProgramme ? 0.3 : 1,
               }}
-              onMouseDown={(e) => startDrag(e, s, 'move')}
+              onMouseDown={(e) => {
+                if (inerte) return
+                startDrag(e, s, 'move')
+              }}
               onClick={(e) => {
                 e.stopPropagation()
-                queueSection(s.id)
+                toucher(s.id)
               }}
-              onContextMenu={(e) => handleContextMenu(e, s.id)}
-              title={s.label}
+              onContextMenu={(e) => {
+                if (inerte) return
+                handleContextMenu(e, s.id)
+              }}
+              title={
+                inerte
+                  ? `${s.label} — hors programme (déverrouiller pour l’éditer)`
+                  : geste(s.id) === 'selectionner'
+                    ? `${s.label} — déroulé verrouillé (sélection seule)`
+                    : s.label
+              }
             >
               {/* Resize handle — start */}
               <div
                 className="absolute left-0 top-0 bottom-0 w-1 cursor-ew-resize bg-white/20 hover:bg-white/50"
-                onMouseDown={(e) => startDrag(e, s, 'resize-start')}
+                onMouseDown={(e) => {
+                  if (inerte) return
+                  startDrag(e, s, 'resize-start')
+                }}
               />
               {/* Resize handle — end */}
               <div
                 className="absolute right-0 top-0 bottom-0 w-1 cursor-ew-resize bg-white/20 hover:bg-white/50"
-                onMouseDown={(e) => startDrag(e, s, 'resize-end')}
+                onMouseDown={(e) => {
+                  if (inerte) return
+                  startDrag(e, s, 'resize-end')
+                }}
               />
+              {/* Le rang dans le déroulé — le même numéro que dans l'onglet
+                  PROG. Deux rangs si la section est reprise. */}
+              {programmee && (
+                <span
+                  className="ml-1 shrink-0 px-1 rounded-sm bg-black/45 text-[9px] font-mono font-bold text-emerald-300 flex items-center gap-0.5 pointer-events-none"
+                  data-testid={`rang-${s.id}`}
+                >
+                  {programmee.rangs.join('·')}
+                  {programmee.loop && <Repeat className="w-2 h-2" aria-label="Étape bouclée" />}
+                </span>
+              )}
               <span className="text-[10px] font-bold text-white drop-shadow pl-2 pr-1 truncate pointer-events-none">
                 {s.label}
               </span>

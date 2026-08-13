@@ -70,7 +70,7 @@ export class StemGraph {
    *
    * Elles se branchent sur le **même** `PanVol` que le stem qu'elles
    * remplacent, jamais sur un canal à part. C'est ce qui fait que le fader, le
-   * panoramique, la coupure, le solo et les presets d'ambiance continuent de
+   * panoramique, la coupure et les presets d'ambiance continuent de
    * fonctionner sans une ligne de code en plus, et que l'écran de scène ne
    * gagne aucune commande.
    *
@@ -80,6 +80,21 @@ export class StemGraph {
    */
   private readonly alternates = new Map<StemName, Tone.Volume>()
   private readonly sources = new Map<StemName, ChannelSource>()
+
+  /**
+   * Écoutes comparées en cours : le stem d'origine à gauche, la source de
+   * remplacement à droite, sur le même canal.
+   *
+   * C'est l'outil de diagnostic de l'éditeur de correction : une frappe
+   * manquée s'entend comme un trou à droite, une frappe en trop comme un
+   * doublon, un retard comme un flam. Les deux panoramiques s'insèrent entre
+   * chaque source et le `PanVol` partagé — en aval du canal ils déplaceraient
+   * les deux sources ensemble, ce qui est précisément ce qu'on ne veut pas.
+   */
+  private readonly comparaisons = new Map<
+    StemName,
+    { gauche: Tone.Panner; droite: Tone.Panner }
+  >()
 
   /**
    * Niveau voulu pour la source active de chaque canal, en dB.
@@ -238,23 +253,19 @@ export class StemGraph {
 
   /**
    * Reflète l'intégralité du mixage sur le graphe. Unique écrivain des canaux :
-   * volume, mute et solo sont interdépendants (un solo coupe les autres sans
-   * toucher à leur état `muted`), les traiter séparément produisait des
+   * volume et coupure sont liés, et les traiter séparément produisait des
    * incohérences.
    *
-   * Un canal effectivement coupé ne reçoit pas son volume : il le recevra au
-   * démutage, ce qui évite d'écrire une rampe inaudible.
+   * Un canal coupé ne reçoit pas son volume : il le recevra au démutage, ce qui
+   * évite d'écrire une rampe inaudible.
    */
   applyMix(mix: Record<StemName, StemState>): void {
-    const anySolo = this.stems.some((name) => mix[name]?.solo)
-
     for (const [name, channel] of this.channels) {
       const settings = mix[name]
       if (!settings) continue
 
-      const silenced = settings.muted || (anySolo && !settings.solo)
-      channel.mute = silenced
-      if (!silenced) {
+      channel.mute = settings.muted
+      if (!settings.muted) {
         channel.volume.value = Tone.gainToDb(settings.volume / 100)
       }
       channel.pan.value = settings.pan ?? 0
@@ -284,6 +295,13 @@ export class StemGraph {
    */
   rampChannelSource(name: StemName, db: number, seconds: number): void {
     this.niveauSource.set(name, db)
+    // En écoute comparée les deux sources sont actives : la rampe du preset
+    // s'applique aux deux, sans quoi une seule oreille baisserait.
+    if (this.comparaisons.has(name)) {
+      this.player(name)?.volume.rampTo(db, seconds)
+      this.alternates.get(name)?.volume.rampTo(db, seconds)
+      return
+    }
     const source = this.sourceActive(name)
     if (source) source.volume.rampTo(db, seconds)
   }
@@ -328,6 +346,15 @@ export class StemGraph {
     const player = this.player(name)
     if (!alternate) return
 
+    // Une écoute comparée en cours survit à la redite de sa propre source —
+    // c'est le cas de chaque retouche dans l'éditeur, qui repasse par
+    // `enableDrumKit` pour reprogrammer le kit. Elle ne survit pas à un vrai
+    // changement : revenir au stem d'origine, c'est ne plus comparer.
+    if (this.comparaisons.has(name)) {
+      if (source === this.sources.get(name)) return
+      this.defaireLaComparaison(name)
+    }
+
     this.sources.set(name, source)
     // Le niveau retrouvé est celui du preset en cours, pas zéro : basculer sur
     // le kit pendant le mode prière ne doit pas remonter la batterie à plein.
@@ -341,6 +368,80 @@ export class StemGraph {
   /** Ce qui sonne sur ce canal. `audio` tant que rien n'a été branché. */
   channelSource(name: StemName): ChannelSource {
     return this.sources.get(name) ?? 'audio'
+  }
+
+  /**
+   * Écoute comparée : le stem d'origine tout à gauche, la source de
+   * remplacement tout à droite, toutes deux audibles.
+   *
+   * Chaque oreille reçoit une seule source — c'est ce qui rend un raté
+   * audible en un passage, là où le fondu croisé habituel ne laisse jamais
+   * entendre les deux en même temps. Le repli mono des panoramiques (leur
+   * `channelCount` natif) est ici un comportement voulu, pas un défaut à
+   * corriger comme sur les canaux : une source pannée à fond est mono par
+   * destination.
+   *
+   * Sans effet quand il manque l'une des deux sources : comparer demande
+   * d'avoir deux choses à comparer. `actif: false` défait le câblage et rend
+   * les niveaux à `setChannelSource`, comme si la comparaison n'avait jamais
+   * eu lieu.
+   */
+  setChannelComparison(name: StemName, actif: boolean): void {
+    if (!actif) {
+      if (this.comparaisons.has(name)) {
+        this.defaireLaComparaison(name)
+        this.setChannelSource(name, this.channelSource(name))
+      }
+      return
+    }
+
+    const channel = this.channels.get(name)
+    const player = this.player(name)
+    const alternate = this.alternates.get(name)
+    if (!channel || !player || !alternate || this.isDisposed) return
+    if (this.comparaisons.has(name)) return
+
+    const gauche = new Tone.Panner(-1)
+    const droite = new Tone.Panner(1)
+    player.disconnect()
+    player.connect(gauche)
+    gauche.connect(channel)
+    alternate.disconnect()
+    alternate.connect(droite)
+    droite.connect(channel)
+    this.comparaisons.set(name, { gauche, droite })
+
+    const niveau = this.niveauSource.get(name) ?? 0
+    player.volume.rampTo(niveau, SPLICE_FADE_SECONDS)
+    alternate.volume.rampTo(niveau, SPLICE_FADE_SECONDS)
+  }
+
+  /** Vrai si ce canal est en écoute comparée. */
+  channelComparison(name: StemName): boolean {
+    return this.comparaisons.has(name)
+  }
+
+  /** Rebranche les deux sources en direct sur le canal, sans toucher aux niveaux. */
+  private defaireLaComparaison(name: StemName): void {
+    const courante = this.comparaisons.get(name)
+    if (!courante) return
+    this.comparaisons.delete(name)
+
+    const channel = this.channels.get(name)
+    const player = this.player(name)
+    const alternate = this.alternates.get(name)
+    if (channel) {
+      if (player) {
+        player.disconnect()
+        player.connect(channel)
+      }
+      if (alternate) {
+        alternate.disconnect()
+        alternate.connect(channel)
+      }
+    }
+    courante.gauche.dispose()
+    courante.droite.dispose()
   }
 
   /** Le nœud dont le niveau doit suivre les presets d'ambiance. */
@@ -365,6 +466,13 @@ export class StemGraph {
   dispose(): void {
     if (this.isDisposed) return
     this.isDisposed = true
+
+    // Les panoramiques d'une écoute comparée, eux, sont à nous.
+    this.comparaisons.forEach(({ gauche, droite }) => {
+      gauche.dispose()
+      droite.dispose()
+    })
+    this.comparaisons.clear()
 
     // Les sources de remplacement ne sont **pas** libérées ici : elles
     // appartiennent au moteur qui les a fabriquées, et c'est lui qui les

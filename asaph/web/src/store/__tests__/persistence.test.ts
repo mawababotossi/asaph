@@ -70,7 +70,7 @@ function session(surcharges: Partial<Session> = {}): Session {
     songId: 'song-1',
     titre: '10 000 Reasons',
     position: 134.2,
-    stems: { vocals: { volume: 100, muted: true, solo: false, pan: 0 } },
+    stems: { vocals: { volume: 100, muted: true, pan: 0 } },
     masterVolume: 72,
     ...surcharges,
   }
@@ -353,7 +353,7 @@ describe('reprendreLaSession', () => {
     const repris = await reprendreLaSession(
       store,
       session({
-        stems: { drums: { volume: 40, muted: true, solo: false, pan: 0 } },
+        stems: { drums: { volume: 40, muted: true, pan: 0 } },
         masterVolume: 55,
       }),
     )

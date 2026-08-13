@@ -44,6 +44,7 @@ from .song_service import compact_stems, read_flag, update_job_progress
 from .transcode import ORIGINAL_WAV, mix_to_wav, probe_duration
 from .transcription_service import (
     poser_transcription,
+    transcrire_accords,
     transcrire_basse,
     transcrire_batterie,
 )
@@ -136,6 +137,14 @@ async def process_stem_import(
                     song_id, output_dir, temps,
                     downbeats=downbeats, duration=metadata["duration"],
                 )
+            _verifier(should_stop)
+
+            if TranscriptionKind.chords in fournies:
+                await poser_transcription(
+                    song_id, TranscriptionKind.chords, **fournies[TranscriptionKind.chords]
+                )
+            else:
+                await transcrire_accords(song_id, output_dir, temps)
             _verifier(should_stop)
 
             # -- Compression et allègement --

@@ -125,14 +125,14 @@ class TestRedetection:
     ) -> None:
         """Mieux vaut un refus explicite qu'un 404 qu'on prendrait pour un bug.
 
-        `chords` et `melody` sont déclarées par `TranscriptionKind` — le format
-        est arrêté — mais rien ne les produit encore. La batterie et la basse,
-        elles, sont passées de l'autre côté.
+        `melody` est déclarée par `TranscriptionKind` — le format est arrêté —
+        mais rien ne la produit encore. La batterie, la basse et les accords,
+        eux, sont passés de l'autre côté.
         """
-        reponse = client.post(f"/api/songs/{song.id}/transcriptions/chords/redetect")
+        reponse = client.post(f"/api/songs/{song.id}/transcriptions/melody/redetect")
 
         assert reponse.status_code == 400
-        assert "chords" in reponse.json()["detail"]
+        assert "melody" in reponse.json()["detail"]
 
     def test_sans_moteur_la_redetection_propose_de_l_installer(
         self, client: TestClient, song: Song, monkeypatch: pytest.MonkeyPatch

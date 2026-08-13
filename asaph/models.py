@@ -231,6 +231,48 @@ class Song(BaseModel):
     error: str | None = None
 
 
+class ProgrammeStep(BaseModel):
+    """Une étape du culte : une section d'un chant, jouée à ce moment-là.
+
+    Elle porte une identité propre parce qu'une même section peut revenir —
+    « refrain, couplet, refrain » est trois étapes et deux sections. Sans cet
+    identifiant, rien ne distinguerait la seconde occurrence de la première, ni
+    à l'écran ni pendant la lecture.
+
+    `loop` marque une étape qui tourne au lieu de passer : elle boucle jusqu'à
+    ce qu'on coupe la boucle, et l'enchaînement reprend alors son cours. C'est
+    le temps de prière ou de spontané, décidé à l'avance.
+    """
+
+    id: str = Field(default_factory=_uuid)
+    song_id: str
+    section_id: str
+    loop: bool = False
+
+
+class Programme(BaseModel):
+    """Le déroulé d'un culte : une suite d'étapes, dans l'ordre où on les joue.
+
+    Une suite et non une sélection : l'ordre du disque n'est pas celui de la
+    salle, on ouvre souvent sur le refrain, et un refrain se reprend. Le
+    programme dit donc *quoi, dans quel ordre*, là où les sections d'un chant ne
+    disent que *où*.
+
+    Une étape dont la section a disparu — `sections/redetect` régénère tous les
+    identifiants — devient orpheline. Elle est conservée telle quelle : elle se
+    signale en préparation et se saute en lecture. Même parti pris que les blocs
+    de paroles, pour la même raison : on répare un rattachement, on ne resaisit
+    pas un programme.
+    """
+
+    id: str = Field(default_factory=_uuid)
+    name: str = ""
+    steps: list[ProgrammeStep] = Field(default_factory=list)
+    #: Un seul programme actif à la fois : c'est celui que l'écran de scène joue.
+    is_active: bool = False
+    created_at: datetime = Field(default_factory=_now)
+
+
 class SeparationJob(BaseModel):
     """Une séparation à faire, ou en cours, ou faite.
 

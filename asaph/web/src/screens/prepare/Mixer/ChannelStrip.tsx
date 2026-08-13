@@ -61,7 +61,6 @@ export function ChannelStrip({ stem }: ChannelStripProps) {
   const setVolume = usePlayerStore(state => state.setStemVolume)
   const setPan = usePlayerStore(state => state.setStemPan)
   const toggleMute = usePlayerStore(state => state.toggleMute)
-  const toggleSolo = usePlayerStore(state => state.toggleSolo)
 
   // Un stem coupé au chargement n'est pas encore câblé : le démuter est permis,
   // il devient simplement audible à son arrivée. Le dire vaut mieux que de
@@ -108,27 +107,16 @@ export function ChannelStrip({ stem }: ChannelStripProps) {
   return (
     // `group` : l'indicateur de volume (group-hover) s'affiche au survol de la tranche.
     <div className="group flex flex-col items-center gap-2 flex-1 min-w-[90px] px-2 py-2">
-      {/* S / M buttons */}
-      <div className="flex gap-1.5">
-        <button
-          onClick={() => toggleSolo(stem)}
-          aria-label={`Solo ${label}`}
-          aria-pressed={storeStem.solo}
-          className={`w-7 h-6 rounded-sm flex items-center justify-center text-[10px] font-bold transition-colors ${FOCUS_RING} ${
-            storeStem.solo 
-              ? 'bg-amber-500 text-black' 
-              : 'bg-[#20202d] text-[#666688] hover:bg-[#28283a] hover:text-[#aaaacc]'
-          }`}
-        >
-          S
-        </button>
+      {/* La coupure, puis ce qui n'existe que sur les canaux transcrits. */}
+      <div className="flex items-center gap-1.5 h-6">
         <button
           onClick={() => toggleMute(stem)}
           aria-label={`Mute ${label}`}
           aria-pressed={storeStem.muted}
+          title={storeStem.muted ? `Rétablir ${label}` : `Couper ${label}`}
           className={`w-7 h-6 rounded-sm flex items-center justify-center text-[10px] font-bold transition-colors ${FOCUS_RING} ${
-            storeStem.muted 
-              ? 'bg-red-500 text-black' 
+            storeStem.muted
+              ? 'bg-red-500 text-black'
               : 'bg-[#20202d] text-[#666688] hover:bg-[#28283a] hover:text-[#aaaacc]'
           }`}
         >

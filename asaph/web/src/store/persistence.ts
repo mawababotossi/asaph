@@ -287,7 +287,14 @@ export async function reprendreLaSession(
   // lorsque la session a été écrite, et chercher au-delà bloquerait le
   // Transport sur une position qui n'existe pas.
   const duree = store.getState().duration
-  etat.seek(duree > 0 ? Math.min(session.position, duree) : session.position)
+  const position = duree > 0 ? Math.min(session.position, duree) : session.position
+  etat.seek(position)
+
+  // Le chargement a posé la tête de lecture sur la *première* étape programmée
+  // du chant ; la session, elle, dit où l'on en était vraiment. Sans ce
+  // recalage, l'enchaînement automatique repartirait du début du déroulé et
+  // ramènerait le culte en arrière, quelques secondes après la reprise.
+  etat.recalerLEtapeSurLaPosition(position)
 
   return true
 }

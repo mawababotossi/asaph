@@ -22,13 +22,15 @@ interface DetailsPanelProps {
   job?: ImportJob
   /** Faux quand la bibliothèque n'a encore aucun chant : le message d'invite change. */
   hasSongs: boolean
+  /** Le déroulé est verrouillé : c'est lui qui décide du chant en scène. */
+  chargementBloque?: boolean
   onLoad: (song: Song) => void
   onDelete: (songId: string) => void
   onExport: (songId: string) => void
   onRetry: (song: Song) => void
 }
 
-export function DetailsPanel({ song, job, hasSongs, onLoad, onDelete, onExport, onRetry }: DetailsPanelProps) {
+export function DetailsPanel({ song, job, hasSongs, chargementBloque, onLoad, onDelete, onExport, onRetry }: DetailsPanelProps) {
   if (!song) {
     return (
       <div className="flex flex-col items-center justify-center h-full text-center px-4">
@@ -202,8 +204,14 @@ export function DetailsPanel({ song, job, hasSongs, onLoad, onDelete, onExport, 
           <>
             <button
               onClick={() => onLoad(song)}
-              disabled={!isReady}
-              title={isProcessing ? 'Séparation en cours' : undefined}
+              disabled={!isReady || chargementBloque}
+              title={
+                isProcessing
+                  ? 'Séparation en cours'
+                  : chargementBloque
+                    ? 'Déroulé verrouillé — le culte suit son programme'
+                    : undefined
+              }
               className={`flex-1 h-7 bg-[#d946ef] hover:bg-[#c026d3] disabled:bg-[#3a3a3a] disabled:text-[#6b7280] disabled:cursor-not-allowed text-white text-sm font-medium rounded-sm transition-colors flex items-center justify-center gap-1.5 ${FOCUS_RING}`}
             >
               <Play className="w-3 h-3" />

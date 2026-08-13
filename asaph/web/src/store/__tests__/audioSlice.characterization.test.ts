@@ -176,12 +176,12 @@ describe('loadSong', () => {
     const song = makeSong({
       mixer_state: {
         stems: {
-          vocals: { volume: 100, muted: true, solo: false, pan: 0 },
-          drums: { volume: 40, muted: false, solo: false, pan: -0.5 },
-          bass: { volume: 100, muted: false, solo: false, pan: 0 },
-          guitar: { volume: 100, muted: true, solo: false, pan: 0 },
-          piano: { volume: 100, muted: false, solo: false, pan: 0 },
-          other: { volume: 100, muted: false, solo: false, pan: 0 },
+          vocals: { volume: 100, muted: true, pan: 0 },
+          drums: { volume: 40, muted: false, pan: -0.5 },
+          bass: { volume: 100, muted: false, pan: 0 },
+          guitar: { volume: 100, muted: true, pan: 0 },
+          piano: { volume: 100, muted: false, pan: 0 },
+          other: { volume: 100, muted: false, pan: 0 },
         },
         masterVolume: 55,
       },
@@ -432,17 +432,6 @@ describe('stems dormants', () => {
     expect(channel('vocals').mute).toBe(false)
   })
 
-  it('la réveille aussi quand on la met en solo', async () => {
-    await store.getState().loadSong(makeSong())
-    await waitUntilReady(store)
-    await new Promise((r) => setTimeout(r, 20))
-
-    store.getState().toggleSolo('vocals')
-    await waitUntilAllStems(store)
-
-    expect(store.getState().pendingStems).toEqual([])
-  })
-
   it('ne réveille rien quand on coupe une autre tranche', async () => {
     await store.getState().loadSong(makeSong())
     await waitUntilReady(store)
@@ -498,54 +487,7 @@ describe('toggleMute', () => {
 })
 
 // ---------------------------------------------------------------------------
-// 5. Solo
-// ---------------------------------------------------------------------------
-
-describe('toggleSolo', () => {
-  beforeEach(async () => {
-    await store.getState().loadSong(makeSong())
-    await waitUntilAllStems(store)
-  })
-
-  it('un solo coupe tous les autres stems sans modifier leur état "muted"', () => {
-    store.getState().toggleSolo('piano')
-
-    const state = store.getState()
-    expect(channel('piano').mute).toBe(false)
-    for (const name of ALL_STEMS.filter((n) => n !== 'piano')) {
-      expect(channel(name).mute, `${name} devrait être coupé`).toBe(true)
-      // L'état logique est préservé : seul le nœud est coupé.
-      expect(state.stems[name].muted).toBe(name === 'vocals')
-    }
-  })
-
-  it('lever le solo rétablit l’état de mute d’origine', () => {
-    store.getState().toggleSolo('piano')
-    store.getState().toggleSolo('piano')
-
-    expect(channel('vocals').mute).toBe(true) // muté par défaut
-    expect(channel('drums').mute).toBe(false)
-    expect(channel('piano').mute).toBe(false)
-  })
-
-  it('deux solos simultanés laissent passer les deux stems', () => {
-    store.getState().toggleSolo('drums')
-    store.getState().toggleSolo('bass')
-
-    expect(channel('drums').mute).toBe(false)
-    expect(channel('bass').mute).toBe(false)
-    expect(channel('piano').mute).toBe(true)
-  })
-
-  it('un stem à la fois muté et en solo reste coupé', () => {
-    store.getState().toggleSolo('vocals') // vocals est muté par défaut
-
-    expect(channel('vocals').mute).toBe(true)
-  })
-})
-
-// ---------------------------------------------------------------------------
-// 6. Changement de chant — le scénario qui fuit
+// 5. Changement de chant — le scénario qui fuit
 // ---------------------------------------------------------------------------
 
 describe('changement de chant', () => {
@@ -663,7 +605,7 @@ describe('changement de chant', () => {
 })
 
 // ---------------------------------------------------------------------------
-// 7. Volume master
+// 6. Volume master
 // ---------------------------------------------------------------------------
 
 describe('setMasterVolume', () => {

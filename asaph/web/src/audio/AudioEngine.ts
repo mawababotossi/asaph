@@ -63,6 +63,21 @@ interface ArmedJump {
   onJump?: () => void
 }
 
+/**
+ * Un chant décodé d'avance, prêt à prendre la main sans un instant de silence.
+ *
+ * Le conteneur est **décodé mais pas câblé** : rien n'est branché sur la
+ * destination, rien n'est arrimé au Transport. Il ne fait qu'attendre, au prix
+ * de la mémoire qu'il occupe — c'est pourquoi il n'y en a jamais plus d'un, et
+ * pourquoi l'appelant décide s'il peut se le permettre.
+ */
+interface ChantPrepare {
+  songId: string
+  stems: StemName[]
+  controleur: AbortController
+  players: Tone.Players | null
+}
+
 export interface PrefetchResult {
   /** Stems téléchargés à cette occasion. */
   fetched: number
@@ -99,6 +114,8 @@ export class AudioEngine {
   private readonly enVol = new Set<StemName>()
   /** Le chant courant, pour aller chercher un stem resté en attente. */
   private songId: string | null = null
+  /** Le chant décodé d'avance, quand on s'en est donné les moyens. */
+  private prepare_: ChantPrepare | null = null
   private pending: StemName[] = []
   /** Dernier mixage appliqué, à rejouer sur les canaux nés en cours de route. */
   private lastMix: Record<StemName, StemState> | null = null
@@ -230,9 +247,14 @@ export class AudioEngine {
     this.pending = tardifs
     this.lastMix = options.stems
 
-    let players
+    // Un chant décodé d'avance sert ici s'il correspond exactement ; sinon il
+    // est libéré. Le garder « au cas où » ferait cohabiter deux chants décodés
+    // dont un seul sera joué, et c'est ce cumul qui fait tomber l'onglet.
+    let players = this.consommerLePrepare(assets.id, prioritaires)
+    if (!players) this.releasePrepared()
+
     try {
-      players = await loadStemSubset(assets.id, prioritaires, {
+      players ??= await loadStemSubset(assets.id, prioritaires, {
         signal: controleur.signal,
         cache: this.cache,
         onProgress: (ratio) => {
@@ -288,6 +310,168 @@ export class AudioEngine {
     // mixer signale déjà les tranches non câblées. Voir `demanderStems`.
     if (tardifs.length > 0 && machineSpacieuse()) {
       void this.chargerVagueTardive(assets.id, tardifs, graph)
+    }
+
+    return resultat
+  }
+
+  // -------------------------------------------------------------------------
+  // Chant décodé d'avance, et bascule
+  // -------------------------------------------------------------------------
+
+  /**
+   * Décode d'avance les stems d'un chant, sans rien câbler.
+   *
+   * C'est le décodage qui coûte — le cache disque a supprimé le réseau depuis
+   * longtemps — et c'est lui qu'on paie d'ordinaire à l'instant précis où le
+   * chant suivant doit sonner. Le payer pendant qu'on chante le précédent ne
+   * change rien à ce qu'on entend, sinon que la bascule devient gratuite.
+   *
+   * En échange, deux chants décodés cohabitent : plusieurs centaines de
+   * mégaoctets. L'appelant décide s'il peut se le permettre — le moteur, lui,
+   * ne connaît pas la mémoire de la machine.
+   *
+   * Ne lève jamais : un décodage d'avance qui échoue laisse simplement le
+   * chargement ordinaire faire son travail le moment venu.
+   */
+  async prepare(assets: SongAssets, options: LoadOptions): Promise<boolean> {
+    const prioritaires = choisirPrioritaires(assets.stems, options)
+    if (this.prepare_?.songId === assets.id) return this.prepare_.players !== null
+
+    this.releasePrepared()
+    const entree: ChantPrepare = {
+      songId: assets.id,
+      stems: prioritaires,
+      controleur: new AbortController(),
+      players: null,
+    }
+    this.prepare_ = entree
+
+    let players: Tone.Players
+    try {
+      players = await loadStemSubset(assets.id, prioritaires, {
+        signal: entree.controleur.signal,
+        cache: this.cache,
+      })
+    } catch {
+      if (this.prepare_ === entree) this.prepare_ = null
+      return false
+    }
+
+    // Le culte a pu prendre un autre chemin pendant le décodage : personne
+    // d'autre ne libérerait ce conteneur.
+    if (this.prepare_ !== entree || entree.controleur.signal.aborted) {
+      players.dispose()
+      return false
+    }
+
+    entree.players = players
+    return true
+  }
+
+  /** Le chant décodé d'avance et prêt à prendre la main, s'il y en a un. */
+  get preparedSongId(): string | null {
+    return this.prepare_?.players ? this.prepare_.songId : null
+  }
+
+  /** Abandonne le chant décodé d'avance et rend sa mémoire. Idempotent. */
+  releasePrepared(): void {
+    if (!this.prepare_) return
+    this.prepare_.controleur.abort()
+    this.prepare_.players?.dispose()
+    this.prepare_ = null
+  }
+
+  /**
+   * Le conteneur préparé s'il correspond exactement à ce qu'on charge.
+   *
+   * Exactement : les mêmes stems, ni plus ni moins. Un conteneur incomplet
+   * rendrait le chant muet sur une piste, et un conteneur trop garni ferait
+   * porter au chant courant la mémoire de stems que personne n'a demandés.
+   */
+  private consommerLePrepare(songId: string, stems: StemName[]): Tone.Players | null {
+    const prete = this.prepare_
+    if (!prete?.players || prete.songId !== songId) return null
+    if (prete.stems.length !== stems.length) return null
+    if (!stems.every((nom) => prete.stems.includes(nom))) return null
+
+    this.prepare_ = null
+    return prete.players
+  }
+
+  /**
+   * Passe au chant préparé, à l'instant même.
+   *
+   * Le chargement ordinaire détruit le graphe, retélécharge, redécode et
+   * redémarre le Transport : de l'ordre de la seconde, précisément là où l'on
+   * ne peut pas se le permettre. Ici tout est déjà décodé, et la bascule se
+   * réduit à la création de quelques nœuds — quelques millisecondes.
+   *
+   * Le son est encadré par le même raccord de 25 ms que `jumpTo` : l'ancien se
+   * ferme, la tête de lecture change de chant, le nouveau s'ouvre. C'est
+   * exactement ce qu'on entend déjà en sautant d'une section à l'autre, c'est-à-
+   * dire rien.
+   *
+   * @param depart position, en secondes, où le nouveau chant doit commencer
+   * @returns `null` si rien n'était préparé pour ce chant — l'appelant retombe
+   *          alors sur `load()`.
+   */
+  async swapTo(
+    assets: SongAssets,
+    options: LoadOptions,
+    depart: number,
+  ): Promise<LoadResult | null> {
+    const prioritaires = choisirPrioritaires(assets.stems, options)
+    const players = this.consommerLePrepare(assets.id, prioritaires)
+    if (!players) return null
+
+    const jouait = this.currentState === 'playing'
+    const ancien = this.currentGraph
+
+    // Fermer le son avant de bouger, comme pour un saut de section : c'est ce
+    // qui fait qu'on n'entend pas la couture.
+    if (jouait && ancien) {
+      ancien.rampMaster(SILENCE_DB, SPLICE_FADE_SECONDS)
+      await new Promise((resoudre) => setTimeout(resoudre, SPLICE_FADE_SECONDS * 1000))
+    }
+
+    this.unload()
+
+    let graph: StemGraph
+    try {
+      graph = StemGraph.build(players, prioritaires, options.stems)
+    } catch (erreur) {
+      console.warn('Bascule impossible : graphe non constructible', erreur)
+      return null
+    }
+
+    this.currentGraph = graph
+    this.songId = assets.id
+    this.pending = assets.stems.filter((nom) => !prioritaires.includes(nom))
+    this.lastMix = options.stems
+    this.songDuration = assets.duration || graph.longestDuration
+    this.setMasterVolume(options.masterVolume)
+    this.currentState = 'ready'
+
+    Tone.Transport.seconds = depart
+
+    if (jouait) {
+      graph.setMasterLevel(SILENCE_DB)
+      Tone.Transport.start()
+      this.currentState = 'playing'
+      this.startTicker()
+      graph.rampMaster(0, SPLICE_FADE_SECONDS)
+    }
+
+    const resultat: LoadResult = {
+      duration: this.songDuration,
+      stems: [...prioritaires],
+      pending: [...this.pending],
+    }
+    this.emit('ready', resultat)
+
+    if (this.pending.length > 0 && machineSpacieuse()) {
+      void this.chargerVagueTardive(assets.id, [...this.pending], graph)
     }
 
     return resultat
@@ -443,8 +627,14 @@ export class AudioEngine {
    * Met en pause **après** le fondu : couper net produit un clic, et pendant un
    * culte le silence doit arriver en douceur. L'appelant, lui, peut refléter la
    * pause dans son interface immédiatement.
+   *
+   * `onPaused` tombe une fois la tête de lecture réellement arrêtée. Déplacer
+   * la tête de lecture avant ce moment la ferait courir pendant tout le fondu,
+   * et l'on ne s'arrêterait donc pas où l'on croyait. Une reprise de lecture
+   * pendant le fondu emporte le rappel avec le minuteur : le geste le plus
+   * récent gagne, comme partout ailleurs dans le moteur.
    */
-  pause(fadeSeconds = PAUSE_FADE_SECONDS): void {
+  pause(fadeSeconds = PAUSE_FADE_SECONDS, onPaused?: () => void): void {
     if (!this.currentGraph) return
 
     // Un saut armé n'a plus de sens une fois la lecture arrêtée : il
@@ -460,6 +650,7 @@ export class AudioEngine {
       Tone.Transport.pause()
       this.stopTicker()
       this.pauseTimer = null
+      onPaused?.()
     }, fadeSeconds * 1000)
   }
 
@@ -674,6 +865,15 @@ export class AudioEngine {
     this.currentGraph?.setChannelSource(CANAL_BATTERIE, 'audio')
   }
 
+  /**
+   * Écoute comparée du canal `drums` : le stem d'origine à gauche, le kit à
+   * droite. L'outil de diagnostic de l'éditeur de correction — voir
+   * `StemGraph.setChannelComparison`, qui porte le contrat.
+   */
+  setDrumComparison(actif: boolean): void {
+    this.currentGraph?.setChannelComparison(CANAL_BATTERIE, actif)
+  }
+
   /** Reprogramme le kit dans le temps du Transport, à la vitesse courante. */
   private reprogrammerLaBatterie(): void {
     if (!this.kit) return
@@ -739,6 +939,11 @@ export class AudioEngine {
   /** Rend la parole au stem audio. Sans effet si c'est déjà lui qui joue. */
   disableBass(): void {
     this.currentGraph?.setChannelSource(CANAL_BASSE, 'audio')
+  }
+
+  /** Écoute comparée du canal `bass`. Même contrat que `setDrumComparison`. */
+  setBassComparison(actif: boolean): void {
+    this.currentGraph?.setChannelComparison(CANAL_BASSE, actif)
   }
 
   /** Reprogramme la basse dans le temps du Transport, à la vitesse courante. */
@@ -902,6 +1107,7 @@ export class AudioEngine {
   dispose(): void {
     this.loading?.abort()
     this.loading = null
+    this.releasePrepared()
     this.unload()
     Object.values(this.listeners).forEach((abonnes) => abonnes.clear())
   }

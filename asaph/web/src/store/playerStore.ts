@@ -19,6 +19,8 @@ import { createPreflightSlice } from './preflightSlice'
 import type { PreflightSlice } from './preflightSlice'
 import { createKitSlice } from './kitSlice'
 import type { KitSlice } from './kitSlice'
+import { createProgrammeSlice } from './programmeSlice'
+import type { ProgrammeSlice } from './programmeSlice'
 
 // The root store combines all slices into a single store.
 export type RootStore = LibrarySlice &
@@ -30,7 +32,8 @@ export type RootStore = LibrarySlice &
   EngineSlice &
   RemoteSlice &
   PreflightSlice &
-  KitSlice
+  KitSlice &
+  ProgrammeSlice
 
 /**
  * Fabrique du store racine.
@@ -51,6 +54,7 @@ export const createRootStore = () =>
     ...createRemoteSlice(set, get, api),
     ...createPreflightSlice(set, get, api),
     ...createKitSlice(set, get, api),
+    ...createProgrammeSlice(set, get, api),
   }))
 
 export const usePlayerStore = createRootStore()

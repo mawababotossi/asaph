@@ -380,6 +380,41 @@ describe('changement de chant', () => {
     expect(telechargementsDePads()).toBe(apresPremierPassage)
   })
 
+  it('la nappe qui couvre la transition entre dans la tonalité du chant suivant', async () => {
+    // Elle entrait dans celle du chant qui venait de finir, puis se recalait au
+    // chargement du suivant : la transition changeait de tonalité en cours de
+    // route, à l'endroit précis où l'on comptait sur elle pour tenir la salle.
+    monter(DOUZE)
+    store.setState({
+      songs: [chant('chant-1', 'C'), chant('chant-2', 'G')],
+      currentSongId: 'chant-1',
+      currentSongKey: 'C',
+      duration: 195,
+    })
+    Tone.Transport.seconds = 195
+
+    store.getState()._updateTime()
+    await rendreLaMain()
+
+    expect(store.getState().padActiveFileId).toBe('f-G')
+  })
+
+  it('sans chant d’après, la transition reste dans la tonalité courante', async () => {
+    monter(DOUZE)
+    store.setState({
+      songs: [chant('chant-1', 'C')],
+      currentSongId: 'chant-1',
+      currentSongKey: 'C',
+      duration: 195,
+    })
+    Tone.Transport.seconds = 195
+
+    store.getState()._updateTime()
+    await rendreLaMain()
+
+    expect(store.getState().padActiveFileId).toBe('f-C')
+  })
+
   it('ne suit pas quand la tonalité a été verrouillée à la main', async () => {
     monter(DOUZE)
     store.setState({ currentSongKey: 'C' })

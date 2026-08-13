@@ -45,6 +45,13 @@ SEPARATION_MODULES = ("torch", "demucs", "audio_separator", "librosa", "soundfil
 # basse dès que l'extra `bass_crepe` manque.
 CREPE_BASS_MODULES = ("crepe", "madmom", "tensorflow", "pretty_midi")
 
+# Sous-stems de batterie (`drumsep`, Hybrid Demucs affiné, MIT — aucune
+# réserve de licence, contrairement à la voie crepe ci-dessus). Strict
+# sous-ensemble de `SEPARATION_MODULES`, mais déclaré à part pour la même
+# raison que `CREPE_BASS_MODULES` : la capacité se vérifie là où l'on s'en
+# sert, pas fondue dans le tout-ou-rien de la séparation.
+DRUMSEP_MODULES = ("torch", "demucs", "librosa", "soundfile")
+
 # Variable posée dans l'environnement du sous-processus moteur. Elle empêche un
 # environnement dédié incomplet de se déléguer le travail à lui-même
 # indéfiniment : voir `asaph.core.engine`.
@@ -96,6 +103,21 @@ def has_crepe_bass_engine() -> bool:
     sous-déclarer que sur-déclarer cette capacité optionnelle.
     """
     return not missing_crepe_bass_modules()
+
+
+def missing_drumsep_modules() -> list[str]:
+    """Modules des sous-stems de batterie absents de l'interpréteur courant."""
+    return [m for m in DRUMSEP_MODULES if not _importable(m)]
+
+
+def has_drumsep_engine() -> bool:
+    """Vrai si l'interpréteur courant peut séparer la batterie en sous-stems.
+
+    Même contrat que `has_crepe_bass_engine` : le process courant seulement,
+    et sans rien dire des poids — eux se téléchargent et se vérifient au
+    premier appel, voir `transcriber_drums_substems._poids`.
+    """
+    return not missing_drumsep_modules()
 
 
 def engine_dir(settings: Settings | None = None) -> Path:

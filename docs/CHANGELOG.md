@@ -1,5 +1,247 @@
 # Changelog - Asaph
 
+## [non publié] — Corriger la batterie en l'écoutant
+
+L'éditeur de correction montrait **une mesure**, dans un cadre qui défilait. Or
+une frappe déplacée ne se juge pas seule : elle se juge contre le motif qui
+l'entoure, et une phrase de batterie en fait rarement moins de quatre.
+
+### ✨ Ajouté
+- **La caisse claire et les toms, enfin.** Sur le stem de batterie sommé, ces
+  pièces ne sont pas distinguables de la grosse caisse par le spectre — un
+  constat mesuré, cinq critères successifs ayant échoué différemment sur chaque
+  stem réel. Le notebook Colab découpe désormais le stem de batterie en quatre
+  sous-stems (`drumsep`, Hybrid Demucs affiné, MIT, poids vérifiés par
+  empreinte) et détecte les frappes dans chacun séparément : la pièce est
+  connue par construction, plus rien à classer. Le carnet du pack de stems
+  transporte le résultat, l'import le pose tel quel. Un « tom » frappé à
+  l'instant exact d'une grosse caisse est écarté — c'est du résidu de
+  séparation, mesuré comme tel. La cymbale reste rendue en charleston : le
+  critère qui l'en séparerait n'existe pas encore, et il sera mesuré avant
+  d'être écrit. Sans `drumsep`, l'analyse par bandes continue comme avant.
+- **L'écoute comparée (bouton G|D).** L'original à gauche, la version rejouée à
+  droite, dans l'éditeur de correction. C'est l'outil qui nomme les ratés avant
+  qu'on règle quoi que ce soit : une frappe manquée s'entend comme un trou à
+  droite, une frappe en trop comme un doublon, un retard comme un flam — et un
+  raté qui n'apparaît qu'en lecture désigne le moteur, pas la détection. Les
+  deux panoramiques s'insèrent entre chaque source et le canal partagé, si bien
+  que le fader, la coupure et les presets d'ambiance continuent de valoir pour
+  les deux oreilles.
+- **Quatre mesures à l'écran**, et non plus une. Trois tailles de page — 1, 2 ou
+  4 — pour resserrer sur un passage douteux sans perdre l'endroit du chant : les
+  pages sont alignées sur des multiples de leur taille, si bien qu'un
+  aller-retour ◀ ▶ retombe toujours sur les mêmes mesures.
+- **Écouter et Boucler portent sur la page entière.** Boucler une mesure de deux
+  secondes donnait un bégaiement ; quatre mesures laissent le temps d'entendre
+  ce qui cloche. La boucle suit la navigation, comme avant.
+- **La page tourne avec la lecture.** Sans cela, on regardait quatre mesures en
+  en écoutant quatre autres. Seulement vers l'avant, et seulement sur la page
+  immédiatement suivante : feuilleter à la main pendant que ça joue reste
+  possible, la lecture ne rappelle pas à elle.
+- **La bascule Original / Correction est dans l'éditeur.** Éditer sans avoir
+  basculé sur le kit reste muet — le moteur ne se monte pas de force — mais il
+  fallait jusqu'ici fermer l'éditeur pour s'entendre corriger.
+
+### 🛡️ Garanties
+- **Rien ne défile pour voir la grille de batterie.** Les cases se partagent la
+  place au lieu d'avoir une taille propre : elles rétrécissent, y compris quand
+  la transcription a frappé des pièces absentes du kit et que les lignes se
+  multiplient. Une grille qui déborde ferait corriger à l'aveugle la moitié de
+  ce qu'on écoute. Le piano roll de la basse garde sa barre verticale : une
+  trentaine de demi-tons écrasés dans la hauteur d'un panneau donneraient des
+  lignes de huit pixels, où l'on ne cliquerait plus la bonne note.
+
+### 🐛 Corrigé
+- **Basculer sur la correction pendant qu'on l'écrit jouait la version
+  enregistrée**, jusqu'à la retouche suivante. On jugeait donc à l'oreille autre
+  chose que ce qu'on avait sous les yeux. Batterie et basse.
+
+### 🛠️ Technique
+- `transcribe_drums` devient un dispatcher (`methode="bandes" | "sous_stems"`),
+  sur le modèle exact de `transcribe_bass` ; la voie sous-stems se replie sur
+  les bandes quand elle ne rend rien. `sidecar.construire` prend `batterie=`,
+  le notebook passe `sous_stems` et s'arrête net si `drumsep` manque — un
+  carnet transcrit par la mauvaise voie ne se distingue pas d'un bon à l'œil
+  nu.
+
+## [non publié] — La console dit ce qu'elle fait
+
+### 🧹 Retiré
+- **Le solo des tranches de mixage** — le bouton `S`, et le mécanisme avec lui.
+  Il isolait une piste en coupant les cinq autres sans toucher à leur état de
+  coupure ; personne ne s'en servait, et il occupait la place la plus visible de
+  la tranche. Ce qu'il faisait, la coupure le fait, un cran plus lentement. Le
+  bouton `M` prend sa place, et les bascules `KIT` / `BSS` la leur.
+- **Les deux boutons décoratifs de la tranche master** — un casque et une note
+  qui n'ont jamais rien commandé. Reste la hauteur vide qui aligne le fader
+  master sur ceux des tranches, ce qui est tout ce qu'ils faisaient vraiment.
+
+## [non publié] — Le pad tient la salle
+
+Le pad connaissait une tonalité et n'en bougeait plus. Il connaît maintenant les
+six accords de cette tonalité, **sa note se déplace sur celui qu'on lui
+désigne** — comme un bassiste change de note d'un accord à l'autre — et il sait
+les enchaîner tout seul quand aucun chant ne passe.
+
+Dans le même mouvement, la **grille d'accords de chaque chant** est enfin rangée
+et affichée : la détection existait, mais son résultat était jeté.
+
+### ✨ Ajouté
+- **Une ambiance autonome (bouton AUTO).** Le pad avance d'un accord toutes les
+  douze secondes environ, sans chant ni grille : de quoi tenir l'accueil, la
+  prière ou un passage au micro. Il enchaîne des **tournures de quatre accords**
+  partant toutes de la tonique, tirées au sort et jamais deux fois de suite : le
+  retour se produit au passage d'une tournure à l'autre, et c'est ce retour
+  qu'on entend comme une intention. Le pas flotte de 25 %, sans quoi on entend
+  une horloge. Le bouton allume le pad s'il était éteint : tenir la salle est
+  une demande d'un seul geste.
+- **La grille d'accords de chaque chant est détectée et rangée** à l'import, aux
+  deux chemins (séparation locale et pack de stems), et s'affiche en ruban sous
+  la timeline des sections dans PRÉPARER. Un clic y emmène le transport. La
+  détection existait depuis longtemps mais ne servait qu'à dépanner la basse et
+  sa grille était jetée : elle ne coûte donc rien de plus qu'avant. Les chants
+  déjà importés l'obtiennent par redétection, sans réimport ni reséparation.
+- **La marche se tait pendant qu'un chant passe**, sans s'arrêter : le chant
+  porte déjà son harmonie, et la marche reprend au silence suivant.
+- **Une surface d'accords dans le panneau PAD** : les six degrés de la tonalité
+  en cours — I, ii, iii, IV, V, vi en majeur, i, III, iv, v, VI, VII en mineur.
+  Un clic fait tenir l'accord, un second le relâche. La palette se recale seule
+  quand la tonalité change, qu'elle vienne du chant ou de la grille chromatique.
+- **La nappe glisse sur la fondamentale de l'accord** — un dixième de seconde
+  quand on pose l'accord au doigt, une seconde et demie quand c'est l'ambiance
+  qui mène — et sans jamais changer de fichier. Suivre la règle ordinaire aurait enchaîné
+  vers le pad enregistré dans la bonne clé, sur trois secondes de fondu : une
+  nappe qu'on remplace à chaque degré. On accepte donc jusqu'à six demi-tons de
+  transposition granulaire — et le plus court chemin fait le travail musical,
+  puisqu'il prend le Sol cinq demi-tons *en dessous* du Do plutôt que sept
+  au-dessus. Les fondamentales restent dans une fenêtre de quinte, comme sous
+  les doigts d'un bassiste.
+- **La qualité vient du synthé.** Une nappe enregistrée sait changer de hauteur,
+  pas de qualité : transposée sur Ré, elle reste majeure. Le synthé pose donc
+  l'accord par-dessus, quinze décibels plus bas, et c'est lui qui en fait un
+  Rém.
+
+### 🛡️ Garanties
+- **Sans accord désigné, rien ne change** : le pad se comporte exactement comme
+  avant, y compris le mode synthé qui joue l'accord de la tonalité.
+- **Un accord est un geste, pas un réglage.** Il ne vit que pendant que le pad
+  sonne, et il s'efface dès que la palette dont il vient change — autre
+  tonalité, autre mode, autre chant, extinction du pad. Un « Fa » hérité du
+  chant précédent ne désigne plus le même degré.
+- **Suivre un accord ne remplace jamais le fichier de la nappe**, et changer de
+  tonalité ne fait pas glisser une nappe qu'on est en train d'enchaîner.
+- **Un accord qui change ne se réattaque pas en entier** : seules les notes qui
+  bougent le font, les communes restent tenues. Sur une nappe, les rejouer
+  s'entendrait.
+- **L'ambiance ne laisse pas d'horloge derrière elle** : une seule minuterie,
+  jamais deux, coupée dès que le pad s'en va pour de bon — mais pas quand un
+  effacement sous les stems est annulé en route.
+- **Une tournure ne survit pas à la palette dont elle vient** : changer de
+  tonalité, de mode ou de chant la fait oublier, et la suivante repart de la
+  tonique.
+- **La grille d'accords ne prétend pas mesurer sa justesse.** Aucune confiance
+  n'est affichée : les accords changeant sur les temps par construction, un
+  score calculé sur la grille vaudrait presque toujours 100 % et contredirait
+  les 70-80 % réels de la méthode. Le ruban est en lecture seule — montrer
+  d'abord, corriger ensuite.
+- **Un chant sans grille d'accords s'affiche comme avant** : le ruban disparaît
+  au lieu d'occuper une bande vide, et une grille qui n'arrive pas n'est pas une
+  panne.
+
+## [non publié] — Programmer le culte
+
+Un dimanche ne se joue pas comme un disque. On retient deux ou trois chants, on
+les réduit à quelques sections, et l'un d'eux commence par son refrain. Asaph
+ignorait tout de cela : l'écran de scène montrait toute la bibliothèque et
+toutes les sections, et le passage d'un chant à l'autre coûtait une seconde de
+silence que seul le pad camouflait.
+
+### ✨ Ajouté
+- **Le programme** — une suite ordonnée d'étapes (un chant, une section, un
+  drapeau de boucle), qu'on compose dans un nouvel onglet **PROG** de PRÉPARER :
+  bibliothèque à gauche, déroulé à droite, ordre libre. Une section peut revenir
+  deux fois, et les deux occurrences restent distinctes.
+- **L'écran de scène ne montre plus que le programme** : ses chants, et pour
+  chacun ses étapes. Rien n'y a été ajouté — il montre *moins*. Les raccourcis
+  clavier, la télécommande et la pédale MIDI suivent sans une ligne chacun : ils
+  posaient déjà tous la même question à `store/navigation.ts`.
+- **L'enchaînement se fait seul**, d'une étape à la suivante et d'un chant au
+  suivant. Une étape marquée boucle tourne jusqu'à ce qu'on coupe la boucle, et
+  la suite reprend alors son cours.
+- **Le passage d'un chant à l'autre devient inaudible.** Le chant suivant est
+  décodé pendant qu'on chante le précédent, et la bascule ne coûte plus que le
+  raccord de 25 ms d'un saut de section — le décodage était tout le prix, et on
+  le payait à l'instant précis où le son devait revenir.
+- **La préparation parle le même langage que la scène.** Le nav de la barre du
+  haut (◀ ↻ ▶) parcourt le déroulé et non l'ordre du disque, et la timeline
+  marque chaque section programmée de son rang — le même numéro que dans
+  l'onglet PROG — avec deux rangs quand elle est reprise.
+- **Un verrou sur le déroulé**, engagé d'entrée. Cadenas fermé, l'ordre écrit
+  est le seul ordre de lecture possible : le culte part de sa **première étape**
+  — et non du premier chant importé, ni de celui qu'on touche — puis n'avance
+  que de proche en proche. Reste ouvert le voisinage immédiat : l'étape
+  suivante, la précédente pour rattraper une entrée ratée, et le premier temps
+  du chant d'avant ou d'après pour abréger un chant qu'on sent fini. On ne saute
+  pas un chant entier, et l'on ne saute pas à l'étape sept depuis la deuxième.
+  On déverrouille d'un cadenas pour éditer, ce qui est un geste rare et voulu.
+- **Les sections hors programme sont inertes** verrou fermé : ni saut, ni
+  glissement, ni menu. Une section programmée, elle, se laisse encore
+  *sélectionner* — on l'ouvre dans l'éditeur, on lit ce qu'elle porte — sans que
+  la tête de lecture bouge.
+- **Le culte s'arrête où le déroulé s'arrête.** La dernière étape jouée, le son
+  s'éteint sur sa frontière au lieu de couler sur la suite du fichier — un
+  couplet que personne n'a programmé, devant une assemblée qui attend la parole.
+  Le fondu part une seconde avant la fin, de sorte que le silence tombe pile à
+  la frontière, et la tête de lecture revient au début de cette dernière étape :
+  rappuyer sur lecture la rejoue, et rien d'autre.
+
+### 🛡️ Garanties
+- **Sans programme actif, rien ne change.** Toute la bibliothèque, toutes les
+  sections, navigation manuelle : le mode programmé s'ajoute, il ne remplace pas.
+- **Deux étapes qui se touchent ne sont pas raccordées.** Quand la section
+  suivante commence là où la courante finit, aucun saut n'est armé : la bande y
+  coule seule. Armer un saut vers l'endroit où l'on arrive déjà ne ferait que
+  creuser un trou de 25 ms là où il n'y en avait pas.
+- **Une étape orpheline survit et se signale.** `sections/redetect` régénère
+  tous les identifiants ; le déroulé garde la ligne, la préparation la marque
+  « à réparer », la lecture la saute. Même parti pris que les blocs de paroles.
+- **Le décodage d'avance s'efface devant la mémoire.** Deux chants décodés
+  cohabitent le temps du passage — plusieurs centaines de mégaoctets. En dessous
+  de 8 Go annoncés, on s'en prive et la bascule retombe sur le chargement
+  ordinaire, que le pad couvre comme avant.
+- **Une reprise de session repart de la bonne étape**, et non du début du
+  déroulé : sans cela l'enchaînement ramènerait le culte en arrière quelques
+  secondes après la reprise.
+- **Sortir du déroulé se dit.** Un saut sur une section hors programme lâche
+  l'étape courante ; la lecture continue sur le chant, sans enchaînement promis.
+  Un saut qui retombe dans le déroulé rend la main à l'étape correspondante.
+- **La timeline ne cache jamais rien.** Les sections hors programme s'estompent,
+  elles ne disparaissent pas : on ne redécoupe pas ce qu'on ne voit pas, et
+  c'est là qu'on va chercher la section à ajouter au programme. Le setlist fait
+  de même — verrou fermé, les chants hors de portée portent un cadenas au lieu
+  de leur rang, mais on continue de lire le culte entier.
+- **Le verrou tient toutes les portes à la fois**, et non la seule timeline. La
+  forme d'onde ne pique plus de position, ses étiquettes et ses régions suivent
+  la même règle que la timeline, le ruban d'accords cesse d'emmener le
+  transport, la bibliothèque ne charge plus de chant, et le déroulé refuse au
+  téléphone comme à la pédale ce qu'il refuse à la souris. Le refus vit dans le
+  store, à la porte d'entrée unique de la navigation programmée : les boutons
+  éteints ne font que le rendre lisible.
+- **L'enchaînement automatique n'est pas un geste humain.** Ce que le verrou
+  refuse, c'est de contredire l'ordre écrit — pas de l'exécuter. Le déroulé
+  continue de s'enchaîner seul, boucles comprises.
+- **Un chant absent du programme reste libre**, verrou fermé compris : aucun
+  ordre ne prétend le régir, et le figer ne protégerait rien.
+- **La fin d'un bloc n'est pas la fin du culte.** Une dernière étape suivie d'un
+  autre chant arme la bascule, comme avant ; seule la dernière étape du déroulé
+  entier arme l'arrêt. Et une étape rejointe après son échéance — reprise de
+  session à trois secondes de la fin — s'arrête quand même à sa frontière : le
+  franchissement sert de garde-fou à l'échéance manquée.
+
+### 📌 Ce qui reste
+L'export de bibliothèque n'emporte pas les programmes. La télécommande hérite du
+programme pour ses actions mais ne l'affiche pas.
+
 ## [non publié] — Séparer ailleurs, importer complet
 
 Séparer un chant demandait dix minutes et plusieurs gigaoctets à une machine

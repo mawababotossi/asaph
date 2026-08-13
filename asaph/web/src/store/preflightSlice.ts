@@ -83,8 +83,22 @@ async function lireLaBatterie(): Promise<Batterie | null> {
 }
 
 /** Les chants jouables, réduits à ce que le moteur a besoin de savoir. */
+/**
+ * Les chants dont la couverture du cache décide du pré-vol.
+ *
+ * Avec un programme en scène, la question n'est plus « toute la bibliothèque
+ * tient-elle hors ligne ? » mais « ce culte-ci tient-il ? ». Compter des chants
+ * qu'on ne jouera pas ferait échouer un pré-vol qui n'avait pas à échouer, ou
+ * réussir un pré-vol qui ne couvre pas le dimanche.
+ */
 function actifs(state: RootStore): SongAssets[] {
-  return state.songs
+  const blocs = state.blocsEnScene()
+  const chants =
+    blocs.length > 0
+      ? [...new Map(blocs.map((bloc) => [bloc.song.id, bloc.song])).values()]
+      : state.songs
+
+  return chants
     .filter((s) => s.status === 'ready' && s.stems?.length)
     .map((s) => ({ id: s.id, stems: s.stems as StemName[], duration: s.duration }))
 }

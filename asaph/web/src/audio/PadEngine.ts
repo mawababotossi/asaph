@@ -7,6 +7,12 @@
  *                                                     ├─► Volume → destination
  *     GranularPad ─────────────────────────────────────┘
  *
+ * Les deux sources ne s'excluent pas. En mode accord elles se partagent le
+ * travail : la nappe enregistrée tient le lit, le synthé pose l'accord par
+ * dessus, très en dessous d'elle — c'est `setSynthVolume` qui les départage.
+ * Une nappe enregistrée sait changer de hauteur, pas de qualité ; la tierce ne
+ * peut venir que de là.
+ *
  * Le fichier court-circuite les effets : il est déjà traité, et `GranularPad`
  * porte son propre filtrage. Il n'est plus lu par un `Player` en boucle mais
  * par synthèse granulaire — voir `GranularPad` pour le pourquoi. Ce que ça
@@ -60,7 +66,7 @@ const PRESETS: Record<PadPreset, PresetConfig> = {
 }
 
 /** Compense le voicing large (6 notes au lieu de 4). */
-const SYNTH_VOLUME_DB = -6
+export const SYNTH_VOLUME_DB = -6
 
 export class PadEngine {
   private synth: Tone.PolySynth | null = null
@@ -71,6 +77,16 @@ export class PadEngine {
   private lfo: Tone.LFO | null = null
   private gain: Tone.Volume | null = null
   private file: GranularPad | null = null
+
+  /**
+   * Niveau du synthé.
+   *
+   * Il vaut son nominal quand le synthé *est* le pad, et bien moins quand il ne
+   * fait qu'ajouter un accord au-dessus d'une nappe enregistrée. Retenu ici
+   * plutôt que passé à chaque appel : `applyPreset` recrée le synthé, et un
+   * appelant qui oublierait le niveau le ferait bondir en pleine tenue.
+   */
+  private synthDb = SYNTH_VOLUME_DB
 
   /**
    * Les nœuds d'un fondu enchaîné en cours, qui survivent volontairement à leur
@@ -108,6 +124,16 @@ export class PadEngine {
   }
 
   /**
+   * Un synthé est-il déjà en place ?
+   *
+   * L'appelant s'en sert pour ne pas le recréer : `applyPreset` libère le
+   * précédent sans relâche, ce qui couperait net un accord tenu.
+   */
+  get hasSynth(): boolean {
+    return this.synth !== null
+  }
+
+  /**
    * Le fichier courant est-il déjà décodé ?
    *
    * L'appelant s'en sert pour savoir s'il peut ouvrir le volume tout de suite
@@ -120,6 +146,7 @@ export class PadEngine {
   /** Construit la chaîne d'effets. Détruit la précédente s'il en restait une. */
   build(volumeDb: number): void {
     this.dispose()
+    this.synthDb = SYNTH_VOLUME_DB
 
     const filter = new Tone.Filter(1200, 'lowpass')
     const chorus = new Tone.Chorus(0.3, 3.5, 0.7).start()
@@ -169,7 +196,7 @@ export class PadEngine {
       oscillator: config.oscillator as never,
       envelope: config.envelope,
     })
-    synth.volume.value = SYNTH_VOLUME_DB
+    synth.volume.value = this.synthDb
     synth.connect(this.filter)
     this.synth = synth
 
@@ -236,6 +263,18 @@ export class PadEngine {
 
   setVolume(db: number): void {
     if (this.gain) this.gain.volume.value = db
+  }
+
+  /**
+   * Règle le niveau du synthé seul, sans toucher au fichier.
+   *
+   * C'est ce qui permet à l'accord de colorer une nappe enregistrée au lieu de
+   * la doubler : les deux sources arrivent sur le même `Volume` de sortie, et
+   * seul ce réglage-ci les départage.
+   */
+  setSynthVolume(db: number): void {
+    this.synthDb = db
+    if (this.synth) this.synth.volume.value = db
   }
 
   rampVolume(db: number, seconds: number): void {

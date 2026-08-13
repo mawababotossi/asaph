@@ -27,6 +27,7 @@ export function TopBar() {
   const seek = usePlayerStore(state => state.seek)
 
   const activeTab = usePlayerStore(state => state.activeTab)
+  const programmeActifId = usePlayerStore(state => state.programmeActifId)
   const setActiveTab = usePlayerStore(state => state.setActiveTab)
 
   const songBpm = usePlayerStore(state => state.currentSongBpm)
@@ -68,6 +69,8 @@ export function TopBar() {
   const songs = usePlayerStore(state => state.songs)
   const currentSongId = usePlayerStore(state => state.currentSongId)
   const loadSong = usePlayerStore(state => state.loadSong)
+  const etapesEnScene = usePlayerStore(state => state.etapesEnScene)
+  const allerAEtape = usePlayerStore(state => state.allerAEtape)
   const lancerLePrevol = usePlayerStore(state => state.lancerLePrevol)
   const [prevolOuvert, setPrevolOuvert] = useState(false)
   const [, naviguer] = useLocation()
@@ -75,14 +78,23 @@ export function TopBar() {
   /**
    * Un clic, et le culte commence.
    *
-   * Si rien n'est chargé, le premier chant du setlist part en même temps que la
-   * bascule : c'est ce qui met la mise en route à deux clics — celui-ci, puis
-   * PLAY sur l'écran de scène.
+   * Si rien n'est chargé, le premier chant part en même temps que la bascule :
+   * c'est ce qui met la mise en route à deux clics — celui-ci, puis PLAY sur
+   * l'écran de scène.
+   *
+   * « Le premier » se lit d'abord dans le programme en scène, et seulement à
+   * défaut dans la bibliothèque. Sinon le culte s'ouvrait sur le premier chant
+   * importé — un chant de l'an dernier, très exactement celui que le déroulé
+   * avait été écrit pour ne pas jouer.
    */
   const allerSurScene = () => {
     if (!currentSongId) {
-      const premier = songs.find(s => s.status === 'ready')
-      if (premier) void loadSong(premier)
+      const premiereEtape = etapesEnScene()[0]
+      if (premiereEtape) allerAEtape(premiereEtape.etape.id)
+      else {
+        const premier = songs.find(s => s.status === 'ready')
+        if (premier) void loadSong(premier)
+      }
     }
     setPrevolOuvert(false)
     naviguer('/play')
@@ -323,6 +335,20 @@ export function TopBar() {
             className={`px-3 py-1 text-xs font-semibold rounded-sm transition-colors ${FOCUS_RING} ${activeTab === 'library' ? 'bg-[#3b82f6] text-white shadow' : 'text-[#9ca3af] hover:text-[#d1d5db]'}`}
           >
             LIB
+          </button>
+          {/* Une pastille quand un programme est en scène : c'est lui qui décide
+              de ce que JOUER montrera, et l'oublier se paie devant l'assemblée. */}
+          <button
+            onClick={() => setActiveTab('programme')}
+            className={`px-3 py-1 text-xs font-semibold rounded-sm transition-colors flex items-center gap-1 ${FOCUS_RING} ${activeTab === 'programme' ? 'bg-[#3b82f6] text-white shadow' : 'text-[#9ca3af] hover:text-[#d1d5db]'}`}
+          >
+            PROG
+            {programmeActifId && (
+              <span
+                aria-label="Un programme est en scène"
+                className="h-1.5 w-1.5 rounded-full bg-emerald-400"
+              />
+            )}
           </button>
         </div>
       </div>

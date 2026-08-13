@@ -227,6 +227,90 @@ async def transcrire_basse(
         return None
 
 
+async def transcrire_accords(
+    song_id: str,
+    song_dir: Path,
+    beats: Sequence[float] = (),
+    *,
+    forcer: bool = False,
+) -> Transcription | None:
+    """Détecte la grille d'accords d'un chant et la range. Ne lève jamais.
+
+    Même contrat et mêmes raisons que `transcrire_batterie` et
+    `transcrire_basse` : muette vers l'appelant, le chant restant jouable sans
+    elle. Ce qu'elle range ne sonne pas — une grille d'accords s'affiche, sert à
+    transposer et à piloter le pad, mais n'a pas de son propre.
+
+    `detect_chords` faisait déjà ce travail depuis le Lot D, à ceci près qu'il
+    n'était appelé qu'en **dernier recours** : quand aucune ligne de basse ne
+    sortait de la détection, on lui empruntait des fondamentales et on jetait la
+    grille dans la foulée (`_repli_accords`). Elle est désormais rangée pour
+    elle-même, ce qui ne coûte rien de plus à l'analyse.
+
+    **La confiance reste délibérément nulle**, et c'est le même piège que pour
+    le filet de basse : `grid_confidence` y vaudrait presque toujours 100 %, les
+    accords changeant sur les temps par construction. Ce serait un score
+    trompeur plutôt qu'une mesure. La justesse réelle d'une détection sans
+    réseau dédié est de l'ordre de 70-80 % (`docs/transcription.md`), ce qu'un
+    100 % affiché contredirait à l'écran.
+
+    Sans grille rythmique ou sans stem harmonique, rend `None` en silence : pas
+    de temps, pas d'accords.
+    """
+    if len(beats) < 2:
+        log.info("Chant %s : pas de grille rythmique, accords ignorés", song_id)
+        return None
+
+    chemins = [
+        chemin
+        for nom in STEMS_ACCORDS
+        if (chemin := stem_source(song_dir, nom)) is not None
+    ]
+    if not chemins:
+        log.info("Chant %s : pas de stem harmonique, accords ignorés", song_id)
+        return None
+
+    try:
+        async with get_db() as db:
+            depot = TranscriptionRepository(db)
+            if not forcer:
+                existante = await depot.get(song_id, TranscriptionKind.chords)
+                if existante is not None and existante.source == "manual":
+                    log.info(
+                        "Chant %s : accords corrigés à la main, détection "
+                        "automatique ignorée",
+                        song_id,
+                    )
+                    return existante
+
+        from ..audio_analyzer import detect_chords
+
+        loop = asyncio.get_event_loop()
+        data = await loop.run_in_executor(
+            None, lambda: detect_chords(chemins, list(beats))
+        )
+        chords = data.get("chords") or []
+        if not chords:
+            log.info("Chant %s : aucun accord détecté", song_id)
+            return None
+
+        transcription = Transcription(
+            song_id=song_id,
+            kind=TranscriptionKind.chords,
+            data={"chords": chords},
+            confidence=None,
+        )
+        async with get_db() as db:
+            await TranscriptionRepository(db).upsert(transcription)
+
+        log.info("Chant %s : %d accords transcrits", song_id, len(chords))
+        return transcription
+
+    except Exception:
+        log.exception("Transcription des accords impossible pour %s", song_id)
+        return None
+
+
 async def poser_transcription(
     song_id: str,
     kind: TranscriptionKind,
@@ -347,7 +431,11 @@ async def redetect(song_id: str, kind: TranscriptionKind) -> Transcription | Non
         SeparationError: le chant n'a pas de stems sur le disque.
         ValueError: nature qu'on ne sait pas encore transcrire.
     """
-    if kind not in (TranscriptionKind.drums, TranscriptionKind.bass):
+    if kind not in (
+        TranscriptionKind.drums,
+        TranscriptionKind.bass,
+        TranscriptionKind.chords,
+    ):
         raise ValueError(f"Transcription « {kind.value} » indisponible")
 
     settings = get_settings()
@@ -363,6 +451,9 @@ async def redetect(song_id: str, kind: TranscriptionKind) -> Transcription | Non
 
     if kind is TranscriptionKind.drums:
         return await transcrire_batterie(song_id, song_dir, beats, forcer=True)
+
+    if kind is TranscriptionKind.chords:
+        return await transcrire_accords(song_id, song_dir, beats, forcer=True)
 
     downbeats = song.beatgrid.downbeats if song.beatgrid else ()
     return await transcrire_basse(

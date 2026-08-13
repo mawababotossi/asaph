@@ -1,5 +1,5 @@
 import { usePlayerStore } from "../../store/playerStore"
-import { normalizeKey } from "../../store/padSlice"
+import { accordsDeLaTonalite, memeAccord, normalizeKey, tonaliteEffective } from "../../store/padSlice"
 
 const ALL_KEYS = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B']
 
@@ -59,8 +59,19 @@ export function PadPanel() {
   const padContinuous = usePlayerStore(s => s.settings.pad_continuous)
   const updateSetting = usePlayerStore(s => s.updateSetting)
 
+  const padEnabled = usePlayerStore(s => s.padEnabled)
+  const padChord = usePlayerStore(s => s.padChord)
+  const setPadChord = usePlayerStore(s => s.setPadChord)
+  const padAmbiance = usePlayerStore(s => s.padAmbiance)
+  const basculerAmbiance = usePlayerStore(s => s.basculerAmbiance)
+
   const currentSongKey = usePlayerStore(s => s.currentSongKey)
   const effectiveKey = padKey ?? currentSongKey ?? 'C'
+
+  // La palette se recale seule : elle ne dépend que de la tonalité effective,
+  // qu'elle vienne du chant ou de la grille chromatique.
+  const { root: tonique, mode } = tonaliteEffective(padKey, currentSongKey, padChordType)
+  const accords = accordsDeLaTonalite(tonique, mode)
 
   return (
     <div className="flex shrink-0 bg-[#2a2a2a] border border-[#404040] rounded-sm p-3 w-[380px] self-stretch gap-3">
@@ -103,6 +114,63 @@ export function PadPanel() {
                   }`}
                 >
                   {k}
+                </button>
+              )
+            })}
+          </div>
+        </div>
+
+        {/* Accord tenu — les six degrés de la tonalité */}
+        <div>
+          <div className="flex items-center justify-between mb-1 gap-2">
+            <span className="text-[#9ca3af] text-[10px] font-medium uppercase tracking-wide">Accord</span>
+            <span className="flex-1 text-[9px] font-bold text-[#d946ef]">
+              {padChord ? `${padChord.root}${padChord.quality === 'minor' ? 'm' : ''}` : ''}
+            </span>
+            <button
+              onClick={basculerAmbiance}
+              aria-label="Ambiance automatique"
+              aria-pressed={padAmbiance}
+              title="Enchaîne les accords tout seul, pour tenir la salle entre deux chants"
+              className={`h-5 px-2 rounded-sm text-[9px] font-bold transition-colors ${FOCUS_RING} ${
+                padAmbiance
+                  ? 'bg-[#d946ef] text-white'
+                  : 'bg-[#3a3a3a] text-[#9ca3af] hover:bg-[#4a4a4a] hover:text-[#d1d5db]'
+              }`}
+            >
+              AUTO
+            </button>
+          </div>
+          <div className="grid grid-cols-6 gap-1">
+            {accords.map(accord => {
+              const tenu = memeAccord(padChord, accord)
+              return (
+                <button
+                  key={accord.degre}
+                  disabled={!padEnabled}
+                  aria-label={`Accord ${accord.nom}`}
+                  aria-pressed={tenu}
+                  title={
+                    padEnabled
+                      ? tenu
+                        ? 'Relâcher : le pad revient à sa tonalité'
+                        : `Degré ${accord.degre}`
+                      : 'Allumer le pad pour tenir un accord'
+                  }
+                  // Retoucher l'accord tenu le relâche : c'est le geste qu'on
+                  // fait naturellement pour « annuler », et il évite un bouton
+                  // de plus sur une surface qu'on vise en jouant.
+                  onClick={() => setPadChord(tenu ? null : { root: accord.root, quality: accord.quality })}
+                  className={`h-9 rounded-sm flex flex-col items-center justify-center leading-none transition-all ${FOCUS_RING} ${
+                    !padEnabled
+                      ? 'bg-[#333] text-[#5a5a5a] cursor-not-allowed'
+                      : tenu
+                        ? 'bg-[#d946ef] text-white'
+                        : 'bg-[#3a3a3a] text-[#9ca3af] hover:bg-[#4a4a4a] hover:text-[#d1d5db]'
+                  }`}
+                >
+                  <span className="text-[8px] opacity-70">{accord.degre}</span>
+                  <span className="text-[10px] font-bold">{accord.nom}</span>
                 </button>
               )
             })}

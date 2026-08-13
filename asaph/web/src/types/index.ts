@@ -5,13 +5,12 @@
 
 export type SongStatus = 'importing' | 'separating' | 'analyzing' | 'ready' | 'error';
 export type JobStatus = 'queued' | 'processing' | 'done' | 'error' | 'cancelled';
-export type TabView = 'player' | 'library';
+export type TabView = 'player' | 'library' | 'programme';
 export type StemName = 'vocals' | 'drums' | 'bass' | 'guitar' | 'piano' | 'other';
 
 export interface StemState {
   volume: number;      // 0-100
   muted: boolean;
-  solo: boolean;
   pan: number;         // -1 (left) to +1 (right), default 0 (center)
   color?: string;
   isCustom?: boolean;
@@ -29,6 +28,32 @@ export interface SongSection {
   end: number;
   type: string;
   color: string;
+}
+
+/**
+ * Une étape du culte : une section d'un chant, jouée à ce moment-là.
+ *
+ * Elle porte une identité propre parce qu'une même section peut revenir —
+ * « refrain, couplet, refrain » fait trois étapes et deux sections. Sans cet
+ * identifiant, rien ne distinguerait la reprise de la première fois, ni sur la
+ * grille de l'écran de scène ni pendant la lecture.
+ */
+export interface ProgrammeStep {
+  id: string;
+  song_id: string;
+  section_id: string;
+  /** L'étape tourne au lieu de passer, jusqu'à ce qu'on coupe la boucle. */
+  loop: boolean;
+}
+
+/** Le déroulé d'un culte : une suite d'étapes, dans l'ordre où on les joue. */
+export interface Programme {
+  id: string;
+  name: string;
+  steps: ProgrammeStep[];
+  /** Un seul actif à la fois : c'est celui que l'écran de scène joue. */
+  is_active: boolean;
+  created_at: string;
 }
 
 export type CueType = 'key_change' | 'dynamic_change' | 'solo_warning' | 'drum_break' | 'custom';
@@ -292,6 +317,21 @@ export interface DrumsData {
 }
 
 /**
+ * Une grille d'accords transcrite, telle que le serveur la sérialise.
+ *
+ * `[début, fin, label]` — mêmes tuples et même échelle de temps que la batterie
+ * et la basse : le temps du contenu, à vitesse 1. Le label est un accord
+ * majeur ou mineur, `"C"` ou `"Am"` : c'est tout ce que la détection sait
+ * distinguer, faute de gabarit pour le reste.
+ *
+ * Des intervalles et non des instants, parce qu'un accord dure — deux temps
+ * consécutifs portant le même accord sont fusionnés à la détection.
+ */
+export interface ChordsData {
+  chords: [number, number, string][];
+}
+
+/**
  * Une basse transcrite, telle que le serveur la sérialise.
  *
  * `notes` est `[instant, durée, note MIDI, vélocité 1-127]`, mêmes tuples et
@@ -321,7 +361,7 @@ export interface TranscriptionPayload {
  * Ce qui sonne sur un canal de mixage.
  *
  * Deux sources pour un même canal, jamais deux canaux : le kit se branche sur
- * le `PanVol` de `drums`, si bien que le fader, le solo, la coupure et les
+ * le `PanVol` de `drums`, si bien que le fader, la coupure et les
  * presets d'ambiance continuent sans une ligne de plus, et l'écran de scène ne
  * gagne aucune commande. La basse échantillonnée se branche de la même façon
  * sur `bass` — d'où un type commun, et non un `'kit' | 'bass'` qui obligerait

@@ -1,6 +1,5 @@
 import { usePlayerStore } from "../../store/playerStore"
 import type { StemName } from "../../types"
-import { Headphones, Music } from "lucide-react"
 import { ChannelStrip } from "./Mixer/ChannelStrip"
 import { Fader } from "./Mixer/Fader"
 import { PadPanel } from "./PadPanel"
@@ -29,23 +28,17 @@ export function Mixer() {
         {/* Master Strip */}
         <div className="flex shrink-0 min-w-[90px] px-2 bg-[#3a3a3a] py-2 border-l border-[#404040]">
           <div className="flex flex-col items-center gap-2 flex-1">
-            {/* Volume display - same height as S/M buttons */}
+            {/* Le volume, à la hauteur du bouton de coupure des tranches. */}
             <div className="flex items-center justify-center h-6">
               <span className="text-[9px] font-mono text-[#d1d5db] bg-black/20 px-1.5 py-0.5 rounded-sm">
                 {masterVolume}%
               </span>
             </div>
 
-            {/* Buttons - same position as PanKnob. Placeholders décoratifs :
-                disabled les sort de l'ordre de tabulation, aria-hidden des lecteurs d'écran. */}
-            <div className="flex gap-1.5 opacity-50 pointer-events-none" aria-hidden="true">
-              <button disabled className="w-7 h-6 rounded-sm flex items-center justify-center bg-[#3a3a3a] text-[#9ca3af] cursor-not-allowed">
-                <Headphones className="w-3 h-3" />
-              </button>
-              <button disabled className="w-7 h-6 rounded-sm flex items-center justify-center bg-[#3a3a3a] text-[#9ca3af] cursor-not-allowed">
-                <Music className="w-3 h-3" />
-              </button>
-            </div>
+            {/* Le master n'a pas de panoramique : cette hauteur vide est ce qui
+                aligne son fader sur ceux des tranches. Deux boutons décoratifs
+                l'occupaient — un casque et une note qui ne commandaient rien. */}
+            <div className="h-6" aria-hidden="true" />
 
             <Fader
               value={masterVolume}

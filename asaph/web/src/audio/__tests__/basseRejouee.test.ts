@@ -31,7 +31,7 @@ const STEMS: StemName[] = ['vocals', 'drums', 'bass', 'guitar', 'piano', 'other'
 
 const mixage = () =>
   Object.fromEntries(
-    STEMS.map((name) => [name, { volume: 100, muted: false, solo: false, pan: 0 }]),
+    STEMS.map((name) => [name, { volume: 100, muted: false, pan: 0 }]),
   ) as Record<StemName, StemState>
 
 const chant = (id = 'song', stems: StemName[] = STEMS): SongAssets => ({

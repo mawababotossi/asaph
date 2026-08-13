@@ -4,7 +4,7 @@
  * L'invariant que ces tests protègent est celui qui décide de tout le reste :
  * **un canal, deux sources**. Le kit se branche sur le `PanVol` de `drums`, pas
  * sur un canal à lui. Tant que c'est vrai, le fader, le panoramique, la
- * coupure, le solo et les presets d'ambiance continuent de fonctionner sans une
+ * coupure et les presets d'ambiance continuent de fonctionner sans une
  * ligne de code en plus — et l'écran de scène ne gagne aucune commande. Le jour
  * où quelqu'un branchera le kit ailleurs, ce sont ces tests qui tomberont, et
  * pas le mixeur, six semaines plus tard, un dimanche matin.
@@ -30,7 +30,7 @@ const mixage = (patch: Partial<Record<StemName, Partial<StemState>>> = {}) =>
   Object.fromEntries(
     STEMS.map((name) => [
       name,
-      { volume: 100, muted: false, solo: false, pan: 0, ...patch[name] },
+      { volume: 100, muted: false, pan: 0, ...patch[name] },
     ]),
   ) as Record<StemName, StemState>
 
@@ -205,6 +205,104 @@ describe('presets d’ambiance', () => {
     await engine.enableDrumKit(batterie())
 
     expect(asParam(engine.drumKit!.output.volume).rampCalls.at(-1)!.value).toBe(-12)
+  })
+})
+
+describe('écoute comparée', () => {
+  /** Les panoramiques vivants de la comparaison, gauche puis droite. */
+  const panners = () =>
+    Tone.toneRegistry()
+      .instances('Panner')
+      .filter((p) => !p.disposed)
+
+  it('panne le stem à gauche, le kit à droite, tous deux audibles', async () => {
+    await basculerSurLeKit()
+
+    engine.setDrumComparison(true)
+
+    const canal = engine.graph!.channel('drums')
+    const stem = engine.graph!.player('drums')!
+    const kit = engine.drumKit!.output
+
+    const [gauche, droite] = panners()
+    expect(asParam(gauche.pan).value).toBe(-1)
+    expect(asParam(droite.pan).value).toBe(1)
+    expect(asNode(stem).connections).toContain(gauche)
+    expect(asNode(kit).connections).toContain(droite)
+    expect(gauche.connections).toContain(canal)
+    expect(droite.connections).toContain(canal)
+    // Les deux sources au niveau du canal : chaque oreille en reçoit une, et
+    // c'est ce qui rend un raté audible en un seul passage.
+    expect(asParam(stem.volume).rampCalls.at(-1)!.value).toBe(0)
+    expect(asParam(kit.volume).rampCalls.at(-1)!.value).toBe(0)
+  })
+
+  it('en sortir rend le canal à sa source courante, sans panoramique', async () => {
+    await basculerSurLeKit()
+    engine.setDrumComparison(true)
+
+    engine.setDrumComparison(false)
+
+    const canal = engine.graph!.channel('drums')
+    const stem = engine.graph!.player('drums')!
+    expect(asNode(stem).connections).toContain(canal)
+    expect(asNode(engine.drumKit!.output).connections).toContain(canal)
+    // La source était le kit : le stem redevient muet, le kit garde la parole.
+    expect(asParam(stem.volume).value).toBe(SILENCE_DB)
+    expect(asParam(engine.drumKit!.output.volume).value).toBe(0)
+    expect(Tone.toneRegistry().alive('Panner')).toBe(0)
+  })
+
+  it('revenir au stem défait la comparaison', async () => {
+    await basculerSurLeKit()
+    engine.setDrumComparison(true)
+
+    engine.disableDrumKit()
+
+    expect(Tone.toneRegistry().alive('Panner')).toBe(0)
+    expect(asParam(engine.graph!.player('drums')!.volume).value).toBe(0)
+    expect(asParam(engine.drumKit!.output.volume).value).toBe(SILENCE_DB)
+  })
+
+  it('reprogrammer le kit pendant la comparaison ne la défait pas', async () => {
+    // Chaque retouche de l'éditeur repasse par enableDrumKit pour reprogrammer
+    // les frappes : la comparaison doit y survivre, sinon corriger en écoutant
+    // serait impossible — précisément ce que ce mode existe pour permettre.
+    await basculerSurLeKit()
+    engine.setDrumComparison(true)
+
+    await engine.enableDrumKit(batterie())
+
+    expect(engine.graph!.channelComparison('drums')).toBe(true)
+    expect(Tone.toneRegistry().alive('Panner')).toBe(2)
+  })
+
+  it('un preset d’ambiance baisse les deux oreilles', async () => {
+    await basculerSurLeKit()
+    engine.setDrumComparison(true)
+
+    engine.rampStem('drums', -12, 2)
+
+    expect(asParam(engine.graph!.player('drums')!.volume).rampCalls.at(-1)!.value).toBe(-12)
+    expect(asParam(engine.drumKit!.output.volume).rampCalls.at(-1)!.value).toBe(-12)
+  })
+
+  it('sans kit monté, il n’y a rien à comparer', async () => {
+    await engine.load(chant(), { stems: mixage(), masterVolume: 80 })
+
+    engine.setDrumComparison(true)
+
+    expect(Tone.toneRegistry().alive('Panner')).toBe(0)
+    expect(engine.graph!.channelComparison('drums')).toBe(false)
+  })
+
+  it('les panoramiques meurent avec le chant', async () => {
+    await basculerSurLeKit()
+    engine.setDrumComparison(true)
+
+    engine.unload()
+
+    expect(Tone.toneRegistry().alive('Panner')).toBe(0)
   })
 })
 

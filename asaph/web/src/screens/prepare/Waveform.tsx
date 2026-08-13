@@ -4,6 +4,8 @@ import { usePlayerStore } from '../../store/playerStore'
 import { blocDeSection, sectionSuivante } from '../../store/songDataSlice'
 import type { SongSection, StemName } from '../../types'
 import { lignesUtiles } from '../play/useLyrics'
+import { useSectionsDuChant } from '../navigation'
+import { ChordRibbon } from './ChordRibbon'
 import { SectionTimeline } from './SectionTimeline'
 
 const STEM_COLORS: Record<StemName, { wave: string; progress: string }> = {
@@ -32,7 +34,7 @@ function SectionLabelsStrip() {
   const activeSectionId = usePlayerStore(state => state.activeSectionId)
   const selectedSectionId = usePlayerStore(state => state.selectedSectionId)
   const queuedSectionId = usePlayerStore(state => state.queuedSectionId)
-  const queueSection = usePlayerStore(state => state.queueSection)
+  const { geste, toucher } = useSectionsDuChant()
 
   if (duration === 0 || sections.length === 0) return null
 
@@ -44,14 +46,17 @@ function SectionLabelsStrip() {
         const isActive = m.id === activeSectionId
         const isSelected = m.id === selectedSectionId
         const isQueued = m.id === queuedSectionId
+        const inerte = geste(m.id) === 'inerte'
         return (
           <div
             key={m.id}
-            className={`absolute top-0 bottom-0 flex items-center px-1 cursor-pointer transition-colors ${
+            className={`absolute top-0 bottom-0 flex items-center px-1 transition-colors ${
+              inerte ? 'pointer-events-none opacity-30' : 'cursor-pointer'
+            } ${
               isQueued ? 'bg-[#10b981]/15' : isSelected ? 'bg-[#3b82f6]/20' : isActive ? 'bg-white/5' : 'hover:bg-white/[0.03]'
             }`}
             style={{ left: `${leftPercent}%`, width: `${widthPercent}%` }}
-            onClick={() => queueSection(m.id)}
+            onClick={() => toucher(m.id)}
           >
             <span className="text-[9px] font-bold text-[#ffffff]/80 uppercase truncate">
               {isQueued ? `▸ ${m.label}` : m.label}
@@ -70,7 +75,7 @@ function SectionRegions() {
   const selectedSectionId = usePlayerStore(state => state.selectedSectionId)
   const activeSectionId = usePlayerStore(state => state.activeSectionId)
   const queuedSectionId = usePlayerStore(state => state.queuedSectionId)
-  const queueSection = usePlayerStore(state => state.queueSection)
+  const { geste, toucher } = useSectionsDuChant()
 
   if (duration <= 0) return null
 
@@ -83,10 +88,16 @@ function SectionRegions() {
         const isSelected = s.id === selectedSectionId
         const isActive = s.id === activeSectionId
         const isQueued = s.id === queuedSectionId
+        // Une région hors programme ne laisse plus rien passer — pas même le
+        // clic vers la forme d'onde qu'elle recouvre, qui piquerait la position
+        // sans passer par le déroulé.
+        const inerte = geste(s.id) === 'inerte'
         return (
           <div
             key={s.id}
-            className={`absolute top-0 bottom-0 pointer-events-auto cursor-pointer transition-all ${
+            className={`absolute top-0 bottom-0 pointer-events-auto transition-all ${
+              inerte ? 'cursor-not-allowed' : 'cursor-pointer'
+            } ${
               isQueued ? 'ring-1 ring-[#10b981]/50' : isSelected ? 'ring-1 ring-[#3b82f6]/40' : isActive ? 'ring-1 ring-white/15' : ''
             }`}
             style={{
@@ -98,7 +109,7 @@ function SectionRegions() {
             }}
             onClick={(e) => {
               e.stopPropagation()
-              queueSection(s.id)
+              toucher(s.id)
             }}
           />
         )
@@ -250,7 +261,16 @@ function LyricsOverlay() {
   )
 }
 
-function SingleStemWaveform({ stem, songId }: { stem: StemName; songId: string }) {
+function SingleStemWaveform({
+  stem,
+  songId,
+  fige,
+}: {
+  stem: StemName
+  songId: string
+  /** Déroulé verrouillé : la forme d'onde ne pique plus de position. */
+  fige: boolean
+}) {
   const containerRef = useRef<HTMLDivElement>(null)
   const wsRef = useRef<WaveSurfer | null>(null)
 
@@ -258,11 +278,9 @@ function SingleStemWaveform({ stem, songId }: { stem: StemName; songId: string }
   const duration = usePlayerStore(state => state.duration)
   const seek = usePlayerStore(state => state.seek)
   const isMuted = usePlayerStore(state => state.stems[stem].muted)
-  const isSolo = usePlayerStore(state => state.stems[stem].solo)
-  const anySolo = usePlayerStore(state => Object.values(state.stems).some(s => s.solo))
 
   const colors = STEM_COLORS[stem]
-  const isAudible = isSolo || (!isMuted && !anySolo)
+  const isAudible = !isMuted
 
   useEffect(() => {
     if (!containerRef.current) return
@@ -309,6 +327,15 @@ function SingleStemWaveform({ stem, songId }: { stem: StemName; songId: string }
     return () => { ws.destroy() }
   }, [songId, stem, colors, duration, seek])
 
+  // Le verrou coupe l'interaction dans WaveSurfer lui-même, et non seulement
+  // dans le gestionnaire : ignorer le clic après coup laisserait le curseur
+  // dessiné là où l'on a cliqué, à l'arrêt où rien ne vient le recaler. Un
+  // effet à part parce que `interact` se règle après la création — refaire
+  // l'instance au verrouillage retéléchargerait les pics de six stems.
+  useEffect(() => {
+    wsRef.current?.setOptions({ interact: !fige })
+  }, [fige])
+
   useEffect(() => {
     // Manually subscribe to playerStore to update WaveSurfer
     // This avoids triggering a React render 60 times a second on this heavy component.
@@ -334,7 +361,9 @@ function SingleStemWaveform({ stem, songId }: { stem: StemName; songId: string }
       </div>
       <div
         ref={containerRef}
-        className="flex-1 bg-[#1e1e1e] border-b border-[#2d2d2d] cursor-pointer overflow-hidden z-0"
+        className={`flex-1 bg-[#1e1e1e] border-b border-[#2d2d2d] overflow-hidden z-0 ${
+          fige ? 'cursor-default' : 'cursor-pointer'
+        }`}
       />
     </div>
   )
@@ -393,6 +422,9 @@ function TrackSelector() {
 export function MultiTrackWaveform() {
   const currentSongId = usePlayerStore(state => state.currentSongId)
   const loadedStems = usePlayerStore(state => state.loadedStems)
+  // Une fois pour les six stems : la question est la même pour toutes, et six
+  // abonnements au programme pour une seule réponse ne servent à rien.
+  const { fige } = useSectionsDuChant()
 
   const activeStemKeysUnsorted = loadedStems
   const activeStemKeys = [
@@ -412,10 +444,13 @@ export function MultiTrackWaveform() {
       {/* WYSIWYG section timeline editor */}
       <SectionTimeline />
 
+      {/* Les accords détectés, sous les sections dont ils partagent l'échelle */}
+      <ChordRibbon />
+
       <div className="flex-1 overflow-y-auto relative py-2 [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]">
          <div className="flex flex-col gap-[1px] relative z-0">
            {activeStemKeys.map(stem => (
-             <SingleStemWaveform key={stem} stem={stem} songId={currentSongId} />
+             <SingleStemWaveform key={stem} stem={stem} songId={currentSongId} fige={fige} />
            ))}
          </div>
 

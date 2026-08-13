@@ -9,7 +9,7 @@ import { Lock, LockOpen } from 'lucide-react'
 
 import { usePlayerStore } from '../../store/playerStore'
 import { TOUCH } from './constants'
-import { useSongNav } from './navigation'
+import { useSongNav } from '../navigation'
 import { useLongPress } from './useLongPress'
 
 export function SongHeader({

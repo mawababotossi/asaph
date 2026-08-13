@@ -582,10 +582,14 @@ async def redetect_transcription(song_id: str, kind: TranscriptionKind):
     Écrase ce qui a pu être corrigé à la main : c'est le sens de la demande, et
     l'interface prévient avant d'appeler — même contrat que la grille rythmique.
     """
-    if kind not in (TranscriptionKind.drums, TranscriptionKind.bass):
+    if kind not in (
+        TranscriptionKind.drums,
+        TranscriptionKind.bass,
+        TranscriptionKind.chords,
+    ):
         raise ValidationError(
             f"La transcription « {kind.value} » n'est pas encore disponible. "
-            "Seules la batterie et la basse le sont pour l'instant."
+            "Seules la batterie, la basse et les accords le sont pour l'instant."
         )
     if not has_separation_engine():
         raise SeparationEngineMissingError()

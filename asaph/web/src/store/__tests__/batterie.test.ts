@@ -55,6 +55,7 @@ function moteurQuiAccepte(): void {
       ...store.getState().audioEngine,
       enableDrumKit: vi.fn().mockResolvedValue(true),
       disableDrumKit: vi.fn(),
+      setDrumComparison: vi.fn(),
     } as unknown as RootStore['audioEngine'],
   })
 }
@@ -199,6 +200,24 @@ describe('bascule', () => {
     expect(store.getState().kitLoading).toBe(false)
   })
 
+  it('joue la correction en cours plutôt que la version enregistrée', async () => {
+    // Basculer depuis l'éditeur ne sert qu'à s'entendre corriger. Programmer
+    // la transcription enregistrée donnerait à juger, à l'oreille, autre chose
+    // que ce qu'on est en train d'écrire.
+    moteurQuiAccepte()
+    await store.getState().openDrumEditor()
+    store.getState().addDrumHit({ time: 1.75, piece: 'snare', velocity: 100 })
+    const working = store.getState().drumsWorking
+
+    await store.getState().setDrumSource('kit')
+
+    expect(store.getState().audioEngine.enableDrumKit).toHaveBeenCalledWith(
+      working,
+      expect.anything(),
+    )
+    expect(working!.length).toBe(store.getState().drumsTranscription!.length + 1)
+  })
+
   it('rend la parole au stem sans rien redemander', async () => {
     moteurQuiAccepte()
     await store.getState().setDrumSource('kit')
@@ -208,5 +227,129 @@ describe('bascule', () => {
 
     expect(moteur.disableDrumKit).toHaveBeenCalled()
     expect(store.getState().drumSource).toBe('audio')
+  })
+})
+
+describe('écoute comparée', () => {
+  it('monte d’abord le kit : comparer demande deux sources', async () => {
+    moteurQuiAccepte()
+    await store.getState().openDrumEditor()
+
+    await store.getState().setComparing(true)
+
+    expect(store.getState().drumSource).toBe('kit')
+    expect(store.getState().audioEngine.setDrumComparison).toHaveBeenCalledWith(true)
+    expect(store.getState().comparing).toBe(true)
+  })
+
+  it('renonce sans lever quand le kit refuse de se monter', async () => {
+    moteurQuiAccepte()
+    store.setState({
+      audioEngine: {
+        ...store.getState().audioEngine,
+        enableDrumKit: vi.fn().mockResolvedValue(false),
+      } as unknown as RootStore['audioEngine'],
+    })
+    await store.getState().openDrumEditor()
+
+    await store.getState().setComparing(true)
+
+    expect(store.getState().comparing).toBe(false)
+    expect(store.getState().audioEngine.setDrumComparison).not.toHaveBeenCalled()
+  })
+
+  it('revenir au stem depuis n’importe où éteint la comparaison', async () => {
+    // Le bouton M de la tranche de mixage ne connaît pas l'éditeur : le
+    // drapeau doit suivre le graphe, pas le chemin par lequel on est revenu.
+    moteurQuiAccepte()
+    await store.getState().openDrumEditor()
+    await store.getState().setComparing(true)
+
+    await store.getState().setDrumSource('audio')
+
+    expect(store.getState().comparing).toBe(false)
+  })
+
+  it('fermer l’éditeur éteint la comparaison', async () => {
+    moteurQuiAccepte()
+    await store.getState().openDrumEditor()
+    await store.getState().setComparing(true)
+
+    store.getState().closeTranscriptionEditor()
+
+    expect(store.getState().comparing).toBe(false)
+    expect(store.getState().audioEngine.setDrumComparison).toHaveBeenLastCalledWith(false)
+  })
+})
+
+/**
+ * Les accords suivent une règle opposée à celle des frappes, et pour la même
+ * raison : le poids. Quelques dizaines d'intervalles ne justifient pas la
+ * bascule qui protège les trois mille frappes de la batterie, et l'affichage
+ * les veut dès l'ouverture du chant.
+ */
+describe('les accords', () => {
+  const ACCORDS: TranscriptionSummary = { kind: 'chords', confidence: null, source: 'auto' }
+  const GRILLE = { data: { chords: [[0, 4, 'C'], [4, 8, 'Am']] } }
+
+  /** Laisse aboutir le chargement lancé sans être attendu. */
+  const rendreLaMain = async (): Promise<void> => {
+    for (let tour = 0; tour < 6; tour += 1) await Promise.resolve()
+  }
+
+  it('charge la grille dès l’inventaire, sans attendre qu’on la demande', async () => {
+    getTranscriptions.mockResolvedValue([ACCORDS])
+    getTranscription.mockResolvedValue(GRILLE)
+
+    await store.getState().loadTranscriptions('song-1')
+    await rendreLaMain()
+
+    expect(getTranscription).toHaveBeenCalledWith('song-1', 'chords')
+    expect(store.getState().chords).toEqual([[0, 4, 'C'], [4, 8, 'Am']])
+  })
+
+  it('ne demande rien à un chant qui n’en a pas', async () => {
+    getTranscriptions.mockResolvedValue([RESUME])
+
+    await store.getState().loadTranscriptions('song-1')
+    await rendreLaMain()
+
+    expect(getTranscription).not.toHaveBeenCalled()
+    expect(store.getState().chords).toBeNull()
+  })
+
+  it('une grille injoignable vaut « pas de ruban », pas une panne', async () => {
+    getTranscriptions.mockResolvedValue([ACCORDS])
+    getTranscription.mockRejectedValue(new Error('serveur arrêté'))
+
+    await expect(store.getState().loadTranscriptions('song-1')).resolves.toBeUndefined()
+    await rendreLaMain()
+
+    expect(store.getState().chords).toBeNull()
+  })
+
+  it('oublie la grille du chant précédent avant de demander la suivante', async () => {
+    // Sinon les accords de l'un se liraient sous les sections de l'autre, le
+    // temps de la réponse — pire que ne rien afficher.
+    store.setState({ chords: [[0, 4, 'F']] })
+    getTranscriptions.mockImplementation(async () => {
+      expect(store.getState().chords).toBeNull()
+      return []
+    })
+
+    await store.getState().loadTranscriptions('song-2')
+  })
+
+  it('ignore une grille arrivée après un changement de chant', async () => {
+    getTranscriptions.mockResolvedValue([ACCORDS])
+    getTranscription.mockImplementation(async () => {
+      store.setState({ currentSongId: 'song-2' })
+      return GRILLE
+    })
+
+    await store.getState().loadTranscriptions('song-1')
+    await rendreLaMain()
+
+    expect(store.getState().chords).toBeNull()
   })
 })

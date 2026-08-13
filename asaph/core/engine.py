@@ -419,7 +419,13 @@ def _emit(evenement: dict) -> None:
 
 def _run_child(tache: str, charge: dict) -> int:
     """Exécute une tâche localement et l'écrit sur la sortie standard."""
-    from .. import audio_analyzer, stem_separator, transcriber, transcriber_bass_crepe
+    from .. import (
+        audio_analyzer,
+        stem_separator,
+        transcriber,
+        transcriber_bass_crepe,
+        transcriber_drums_substems,
+    )
 
     if not capabilities.has_inprocess_engine():
         _emit({
@@ -464,6 +470,10 @@ def _run_child(tache: str, charge: dict) -> int:
             resultat = transcriber.transcribe_bass(Path(charge["wav_path"]))
         elif tache == "transcribe_bass_crepe":
             resultat = transcriber_bass_crepe.transcribe_bass_crepe(
+                Path(charge["wav_path"])
+            )
+        elif tache == "transcribe_drums_substems":
+            resultat = transcriber_drums_substems.transcribe_drums_substems(
                 Path(charge["wav_path"])
             )
         else:

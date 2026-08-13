@@ -36,6 +36,7 @@ function App() {
   const fetchSettings = usePlayerStore((state) => state.fetchSettings)
   const fetchEngineStatus = usePlayerStore((state) => state.fetchEngineStatus)
   const fetchLibrary = usePlayerStore((state) => state.fetchLibrary)
+  const fetchProgrammes = usePlayerStore((state) => state.fetchProgrammes)
   const connectRemote = usePlayerStore((state) => state.connectRemote)
   const connectMidi = usePlayerStore((state) => state.connectMidi)
   const surveillerLaSortieAudio = usePlayerStore((state) => state.surveillerLaSortieAudio)
@@ -49,7 +50,11 @@ function App() {
     // JOUER et rechargement d'un chant y puisent tous. Elle se charge donc ici,
     // et non dans l'écran qui se trouve être affiché en premier.
     fetchLibrary()
-  }, [fetchSettings, fetchEngineStatus, fetchLibrary])
+    // Le programme décide de ce que l'écran de scène montre : sans lui, un
+    // rechargement de page en plein culte rendrait toute la bibliothèque
+    // pendant le temps d'un aller-retour.
+    fetchProgrammes()
+  }, [fetchSettings, fetchEngineStatus, fetchLibrary, fetchProgrammes])
 
   // Ouvert dès le lancement, et non au moment où quelqu'un veut s'en servir :
   // c'est une socket locale et inactive, et le prix de l'avoir déjà ouverte est

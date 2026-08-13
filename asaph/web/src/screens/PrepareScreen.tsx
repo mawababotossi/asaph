@@ -15,6 +15,7 @@ import { TranscriptionEditorPanel } from './prepare/editor/TranscriptionEditorPa
 import { Library } from './prepare/Library'
 import { LyricsEditor } from './prepare/LyricsEditor'
 import { Mixer } from './prepare/Mixer'
+import { ProgrammePanel } from './prepare/ProgrammePanel'
 import { SetlistBar } from './prepare/SetlistBar'
 import { TopBar } from './prepare/TopBar'
 import { MultiTrackWaveform } from './prepare/Waveform'
@@ -41,6 +42,8 @@ export function PrepareScreen() {
           <Library />
         </main>
       )}
+
+      {activeTab === 'programme' && <ProgrammePanel />}
 
       {activeTab === 'player' && (
         <main className="flex-1 flex flex-col overflow-hidden">

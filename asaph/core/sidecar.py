@@ -175,7 +175,13 @@ def _lire_transcriptions(brut: Any) -> dict[TranscriptionKind, dict[str, Any]]:
 
 # --- Construction (poste de calcul, attirail complet) --------------------------
 
-def construire(dossier: Path, stems: list[str], *, methode: str = "pyin") -> dict:
+def construire(
+    dossier: Path,
+    stems: list[str],
+    *,
+    methode: str = "pyin",
+    batterie: str = "bandes",
+) -> dict:
     """Analyse et transcrit un dossier de stems, et rend le carnet à écrire.
 
     Destinée au poste qui vient de séparer, avec `librosa` et `torch` sous la
@@ -185,6 +191,8 @@ def construire(dossier: Path, stems: list[str], *, methode: str = "pyin") -> dic
         dossier: contient un WAV par bac (`vocals.wav`, `drums.wav`, ...).
         stems: bacs effectivement présents, dans l'ordre canonique.
         methode: `pyin` ou `crepe_notes`, comme le réglage `bass_transcriber`.
+        batterie: `bandes` ou `sous_stems` — la seconde rend la caisse claire
+            et les toms, voir `transcriber_drums_substems`.
 
     Cette fonction est le pendant hors ligne de ce que fait le chemin d'import
     (`services/stem_import._mesurer` et `services/transcription_service`). Elle
@@ -205,6 +213,7 @@ def construire(dossier: Path, stems: list[str], *, methode: str = "pyin") -> dic
             downbeats=grille.get("downbeats") or [],
             duration=analyse.get("duration") or 0.0,
             methode=methode,
+            batterie=batterie,
         ),
     }
 
@@ -241,6 +250,7 @@ def _transcrire(
     downbeats: list[float],
     duration: float,
     methode: str,
+    batterie: str,
 ) -> dict:
     """Batterie et basse, filet d'accords compris, sans jamais lever.
 
@@ -256,7 +266,7 @@ def _transcrire(
     source = stem_source(dossier, "drums")
     if source is not None:
         try:
-            donnees = transcribe_drums(source)
+            donnees = transcribe_drums(source, methode=batterie)
             frappes = donnees.get("hits") or []
             if frappes:
                 transcriptions["drums"] = {

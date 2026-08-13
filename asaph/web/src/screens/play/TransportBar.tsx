@@ -6,7 +6,7 @@ import { ChevronLeft, ChevronRight, Pause, Play } from 'lucide-react'
 
 import { usePlayerStore } from '../../store/playerStore'
 import { TOUCH } from './constants'
-import { useSectionNav } from './navigation'
+import { useSectionNav } from '../navigation'
 
 export function TransportBar() {
   const isPlaying = usePlayerStore((s) => s.isPlaying)
@@ -53,7 +53,7 @@ export function TransportBar() {
       </button>
 
       <span className="ml-2 text-lg font-bold uppercase tracking-wide text-[#f5f5f5] truncate">
-        {courante?.label ?? '—'}
+        {courante?.section.label ?? '—'}
       </span>
     </div>
   )

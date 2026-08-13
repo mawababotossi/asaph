@@ -37,6 +37,13 @@ export function Library() {
   const engine = usePlayerStore((state) => state.engine)
   const canImport = engine === null || engine.separation
 
+  // Le déroulé verrouillé retire à la bibliothèque le droit de commander la
+  // scène. Sans programme actif il n'y a pas d'ordre à contredire, et le verrou
+  // — qui n'est même pas affiché dans ce cas — ne bloque rien.
+  const programmeActifId = usePlayerStore((state) => state.programmeActifId)
+  const programmeVerrouille = usePlayerStore((state) => state.programmeVerrouille)
+  const chargementBloque = programmeVerrouille && programmeActifId !== null
+
   const [searchQuery, setSearchQuery] = useState('')
   const [selectedSongId, setSelectedSongId] = useState<string | null>(null)
   const [sortField, setSortField] = useState<SortField>('created_at')
@@ -143,7 +150,17 @@ export function Library() {
     }
   }
 
+  /**
+   * Charger un chant depuis la bibliothèque, quand le déroulé le permet.
+   *
+   * Verrou fermé, c'est la dernière porte de sortie du programme : charger ici
+   * un chant qui n'y figure pas viderait l'écran de scène de son déroulé, et un
+   * chant qui y figure le ferait commencer par le milieu. La bibliothèque reste
+   * consultable — on y vient aussi pour importer et pour lire des métadonnées —
+   * mais elle cesse de commander la scène.
+   */
   const handleLoad = (song: Song) => {
+    if (chargementBloque) return
     loadSong(song)
     setActiveTab('player')
   }
@@ -420,6 +437,7 @@ export function Library() {
             song={selectedSong}
             job={selectedJob}
             hasSongs={songs.length > 0}
+            chargementBloque={chargementBloque}
             onLoad={handleLoad}
             onDelete={deleteSong}
             onExport={exportSong}

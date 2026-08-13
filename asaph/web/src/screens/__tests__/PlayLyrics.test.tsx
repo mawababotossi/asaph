@@ -43,7 +43,7 @@ const PAROLES: LyricBlock[] = [
 
 function armer(mode: LyricsDisplay, lyrics: LyricBlock[]): void {
   const stems = Object.fromEntries(
-    ALL_STEMS.map((name) => [name, { volume: 100, muted: false, solo: false, pan: 0 }]),
+    ALL_STEMS.map((name) => [name, { volume: 100, muted: false, pan: 0 }]),
   ) as ReturnType<typeof usePlayerStore.getState>['stems']
 
   usePlayerStore.setState({

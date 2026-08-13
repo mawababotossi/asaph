@@ -28,6 +28,7 @@ from asaph.services.transcription_service import (
     forcer_filet_accords,
     redetect,
     redetect_drums,
+    transcrire_accords,
     transcrire_basse,
     transcrire_batterie,
 )
@@ -512,12 +513,120 @@ class TestTranscrireBasseRepliAccords:
         assert len(rendue.data["notes"]) == len(instants)
 
 
+class TestTranscrireAccords:
+    """La grille d'accords, rangée pour elle-même.
+
+    `detect_chords` est éprouvé dans `test_audio_analyzer.py` ; ces tests-ci ne
+    jugent que l'orchestration — ce qui la déclenche, ce qui l'en empêche, et
+    ce qu'elle range.
+    """
+
+    async def test_range_la_grille_detectee(
+        self, temp_dir: Path, chant: Song, depot: TranscriptionRepository
+    ) -> None:
+        dossier = temp_dir / chant.id
+        _stem_accord(dossier / "piano.wav", "C", 4.0)
+        beats = [0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5]
+
+        rendue = await transcrire_accords(chant.id, dossier, beats)
+
+        assert rendue is not None
+        assert rendue.data["chords"]
+        debut, fin, label = rendue.data["chords"][0]
+        assert fin > debut
+        assert isinstance(label, str)
+
+        rangee = await depot.get(chant.id, TranscriptionKind.chords)
+        assert rangee is not None
+        assert rangee.source == "auto"
+
+    async def test_ne_pretend_pas_mesurer_sa_justesse(
+        self, temp_dir: Path, chant: Song
+    ) -> None:
+        """Les accords changent sur les temps par construction : une confiance
+        calculée sur la grille vaudrait presque toujours 100 %, ce qui
+        contredirait à l'écran les 70-80 % réels de la méthode."""
+        dossier = temp_dir / chant.id
+        _stem_accord(dossier / "piano.wav", "C", 4.0)
+
+        rendue = await transcrire_accords(
+            chant.id, dossier, [0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5]
+        )
+
+        assert rendue is not None
+        assert rendue.confidence is None
+
+    async def test_sans_grille_rythmique_ne_rend_rien(
+        self, temp_dir: Path, chant: Song, depot: TranscriptionRepository
+    ) -> None:
+        """Le chroma s'agrège entre deux temps : sans temps, pas d'accords."""
+        dossier = temp_dir / chant.id
+        _stem_accord(dossier / "piano.wav", "C", 4.0)
+
+        assert await transcrire_accords(chant.id, dossier, []) is None
+        assert await depot.get(chant.id, TranscriptionKind.chords) is None
+
+    async def test_sans_stem_harmonique_ne_rend_rien(
+        self, temp_dir: Path, chant: Song, depot: TranscriptionRepository
+    ) -> None:
+        dossier = temp_dir / chant.id
+        dossier.mkdir(parents=True, exist_ok=True)
+
+        assert await transcrire_accords(chant.id, dossier, [0.0, 0.5, 1.0, 1.5]) is None
+        assert await depot.get(chant.id, TranscriptionKind.chords) is None
+
+    async def test_respecte_une_correction_manuelle(
+        self, temp_dir: Path, chant: Song, depot: TranscriptionRepository
+    ) -> None:
+        """Même règle que la batterie et la basse : une correction à la main ne
+        s'efface pas devant une détection automatique."""
+        dossier = temp_dir / chant.id
+        _stem_accord(dossier / "piano.wav", "C", 4.0)
+        corrigee = Transcription(
+            song_id=chant.id,
+            kind=TranscriptionKind.chords,
+            data={"chords": [[0.0, 4.0, "F"]]},
+            source="manual",
+        )
+        await depot.upsert(corrigee)
+
+        rendue = await transcrire_accords(
+            chant.id, dossier, [0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5]
+        )
+
+        assert rendue is not None
+        assert rendue.data["chords"] == [[0.0, 4.0, "F"]]
+
+    async def test_forcer_ecrase_la_correction_manuelle(
+        self, temp_dir: Path, chant: Song, depot: TranscriptionRepository
+    ) -> None:
+        """C'est le sens d'une redétection demandée : l'interface prévient
+        avant d'appeler."""
+        dossier = temp_dir / chant.id
+        _stem_accord(dossier / "piano.wav", "C", 4.0)
+        await depot.upsert(
+            Transcription(
+                song_id=chant.id,
+                kind=TranscriptionKind.chords,
+                data={"chords": [[0.0, 4.0, "F"]]},
+                source="manual",
+            )
+        )
+
+        rendue = await transcrire_accords(
+            chant.id, dossier, [0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5], forcer=True
+        )
+
+        assert rendue is not None
+        assert rendue.source == "auto"
+
+
 class TestRedetect:
     """La redétection choisit sa nature, et refuse celles qui n'existent pas."""
 
     async def test_une_nature_sans_detecteur_est_refusee(self, chant: Song) -> None:
-        with pytest.raises(ValueError, match="chords"):
-            await redetect(chant.id, TranscriptionKind.chords)
+        with pytest.raises(ValueError, match="melody"):
+            await redetect(chant.id, TranscriptionKind.melody)
 
     async def test_la_basse_se_redetecte(
         self, chant: Song, db_connection: aiosqlite.Connection, settings_override

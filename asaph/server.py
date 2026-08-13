@@ -36,6 +36,7 @@ from .routes import (
     kits,
     library,
     previews,
+    programmes,
     remote,
     songs,
     stems,
@@ -156,6 +157,7 @@ app.include_router(library.router)
 app.include_router(settings_routes.router)
 app.include_router(remote.router)
 app.include_router(kits.router)
+app.include_router(programmes.router)
 
 
 # ---------------------------------------------------------------------------

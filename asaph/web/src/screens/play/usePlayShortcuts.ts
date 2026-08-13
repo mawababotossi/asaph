@@ -10,7 +10,7 @@ import { useEffect, useRef } from 'react'
 
 import { usePlayerStore } from '../../store/playerStore'
 import { STEMS } from './constants'
-import { useSectionNav, useSongNav } from './navigation'
+import { useSectionNav, useSongNav } from '../navigation'
 
 export function usePlayShortcuts({ onToggleHelp }: { onToggleHelp: () => void }): void {
   const togglePlay = usePlayerStore((s) => s.togglePlay)

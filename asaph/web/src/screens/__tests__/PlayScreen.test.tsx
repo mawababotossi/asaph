@@ -24,7 +24,7 @@ const CHANT_SUIVANT = makeSong({ id: 'song-2', title: 'How Great Thou Art', sect
  */
 function armerLeStore(): void {
   const stems = Object.fromEntries(
-    ALL_STEMS.map((name) => [name, { volume: 100, muted: false, solo: false, pan: 0 }]),
+    ALL_STEMS.map((name) => [name, { volume: 100, muted: false, pan: 0 }]),
   ) as ReturnType<typeof usePlayerStore.getState>['stems']
 
   usePlayerStore.setState({
@@ -36,6 +36,12 @@ function armerLeStore(): void {
     // remise à zéro, une piste coupée le resterait pour le test suivant.
     // `persistMixer` évite en prime l'écriture différée en base, hors sujet ici.
     persistMixer: true,
+    // Même raison : un programme mis en scène par un test filtrerait la grille
+    // de tous les suivants.
+    programmes: [],
+    programmeActifId: null,
+    etapeCouranteId: null,
+    etapeEnFileId: null,
     songs: [CHANT, CHANT_SUIVANT],
     currentSongId: CHANT.id,
     currentSongTitle: CHANT.title,
@@ -77,6 +83,69 @@ describe('grille des sections', () => {
     // au lieu de couper la musique au milieu d'une phrase.
     expect(usePlayerStore.getState().queuedSectionId).toBe('chorus1')
     expect(usePlayerStore.getState().activeSectionId).toBe('verse1')
+  })
+})
+
+describe('grille sous un programme', () => {
+  /** Met un programme en scène par-dessus l'état armé par `armerLeStore`. */
+  function programmer(steps: { section_id: string; loop?: boolean }[], songId = CHANT.id): void {
+    usePlayerStore.setState({
+      programmes: [
+        {
+          id: 'p1',
+          name: 'Dimanche',
+          steps: steps.map((s, rang) => ({
+            id: `e${rang + 1}`,
+            song_id: songId,
+            section_id: s.section_id,
+            loop: s.loop ?? false,
+          })),
+          is_active: true,
+          created_at: '2026-08-12T09:00:00Z',
+        },
+      ],
+      programmeActifId: 'p1',
+      etapeCouranteId: 'e1',
+      etapeEnFileId: null,
+    })
+  }
+
+  it('ne montre que les étapes programmées, dans leur ordre', () => {
+    programmer([{ section_id: 'chorus1' }, { section_id: 'verse1' }])
+    render(<PlayScreen />)
+
+    const pastilles = within(screen.getByTestId('section-grid')).getAllByRole('button')
+    expect(pastilles.map((p) => p.textContent)).toEqual(['Refrain', 'Couplet 1'])
+  })
+
+  it('montre deux pastilles pour une section reprise, et n’en désigne qu’une', () => {
+    programmer([{ section_id: 'chorus1' }, { section_id: 'verse1' }, { section_id: 'chorus1' }])
+    usePlayerStore.setState({ etapeCouranteId: 'e3' })
+    render(<PlayScreen />)
+
+    const pastilles = within(screen.getByTestId('section-grid')).getAllByRole('button')
+    expect(pastilles).toHaveLength(3)
+    expect(pastilles[0]).not.toHaveAttribute('aria-current')
+    expect(pastilles[2]).toHaveAttribute('aria-current', 'true')
+  })
+
+  it('annonce l’étape qui bouclera', () => {
+    programmer([{ section_id: 'chorus1', loop: true }, { section_id: 'verse1' }])
+    render(<PlayScreen />)
+
+    expect(screen.getByLabelText('Étape bouclée')).toBeInTheDocument()
+  })
+
+  it('un chant hors programme garde toutes ses sections', () => {
+    // Ouvert depuis la bibliothèque alors qu'il n'est pas au programme : le
+    // masquer donnerait un écran vide devant l'assemblée, pour un chant
+    // parfaitement jouable.
+    programmer([{ section_id: 'chorus1' }], 'un-autre-chant')
+    usePlayerStore.setState({ etapeCouranteId: null })
+    render(<PlayScreen />)
+
+    const pastilles = within(screen.getByTestId('section-grid')).getAllByRole('button')
+    expect(pastilles).toHaveLength(CHANT.sections.length)
   })
 })
 

@@ -1,4 +1,4 @@
-import type { Song, ImportJob, ImportResult, FadeUpdate, MixerState, SongSection, BandCue, BeatGridData, ImportLibraryResult, LyricBlock, PadFile, PadPack, EngineStatus, EngineInstallEvent, PreflightServeur, RemotePairing, TranscriptionKind, TranscriptionPayload, TranscriptionSummary } from '../types';
+import type { Song, ImportJob, ImportResult, FadeUpdate, MixerState, SongSection, BandCue, BeatGridData, ImportLibraryResult, LyricBlock, PadFile, PadPack, Programme, ProgrammeStep, EngineStatus, EngineInstallEvent, PreflightServeur, RemotePairing, TranscriptionKind, TranscriptionPayload, TranscriptionSummary } from '../types';
 import { FileEcriture, estUnePanneReseau } from './fileEcriture';
 import type { Ecriture } from './fileEcriture';
 
@@ -459,6 +459,52 @@ class ApiClient {
 
   async getPadPackFiles(packId: string): Promise<PadFile[]> {
     return this.fetch<PadFile[]>(`/settings/pad-packs/${packId}/files`);
+  }
+
+  // --- Programmes de culte ---
+
+  async getProgrammes(): Promise<Programme[]> {
+    return this.fetch<Programme[]>('/programmes');
+  }
+
+  async createProgramme(
+    corps: { name?: string; steps?: Omit<ProgrammeStep, 'id'>[]; is_active?: boolean },
+  ): Promise<Programme> {
+    return this.fetch<Programme>('/programmes', {
+      method: 'POST',
+      headers: JSON_HEADERS,
+      body: JSON.stringify(corps),
+    });
+  }
+
+  /**
+   * Réécrit le nom et/ou la suite d'étapes.
+   *
+   * Les étapes partent toujours en entier : la liste est ordonnée, et la
+   * modifier revient presque toujours à la réordonner.
+   */
+  async updateProgramme(
+    programmeId: string,
+    corps: { name?: string; steps?: ProgrammeStep[] },
+  ): Promise<Programme> {
+    return this.fetch<Programme>(`/programmes/${programmeId}`, {
+      method: 'PUT',
+      headers: JSON_HEADERS,
+      body: JSON.stringify(corps),
+    });
+  }
+
+  async activateProgramme(programmeId: string): Promise<Programme> {
+    return this.fetch<Programme>(`/programmes/${programmeId}/active`, { method: 'PUT' });
+  }
+
+  /** Sort du mode programmé : toute la bibliothèque redevient jouable. */
+  async deactivateProgrammes(): Promise<void> {
+    await this.fetch('/programmes/active', { method: 'DELETE' });
+  }
+
+  async deleteProgramme(programmeId: string): Promise<void> {
+    await this.fetch(`/programmes/${programmeId}`, { method: 'DELETE' });
   }
 
   // --- Moteur de séparation (composant optionnel) ---

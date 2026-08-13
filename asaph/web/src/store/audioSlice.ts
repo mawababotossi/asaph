@@ -17,6 +17,7 @@ import { AudioEngine } from '../audio/AudioEngine'
 import { LoadAbortedError } from '../audio/SongLoader'
 import { SPLICE_FADE_SECONDS } from '../audio/types'
 import { api } from '../api/client'
+import { chantVoisin, indexBloc } from './navigation'
 import type { PreloadMode, Song, StemName, StemState, TabView } from '../types'
 import type { RootStore } from './playerStore'
 
@@ -88,13 +89,33 @@ export interface AudioSlice {
   setStemVolume: (stem: StemName, val: number) => void
   setStemPan: (stem: StemName, val: number) => void
   toggleMute: (stem: StemName) => void
-  toggleSolo: (stem: StemName) => void
   recalculateMutes: () => void
   seek: (time: number) => void
-  seekToSection: (sectionId: string) => void
-  queueSection: (sectionId: string) => void
+  /**
+   * `etapeId` désigne l'étape du programme que ce saut sert, quand il en sert
+   * une. C'est elle qui prend la main à l'arrivée : la section ne suffirait pas
+   * à la nommer, puisqu'un déroulé peut la reprendre plus loin.
+   */
+  seekToSection: (sectionId: string, etapeId?: string) => void
+  queueSection: (sectionId: string, etapeId?: string) => void
   toggleLoop: () => void
+  /** Boucle sur une région précise, recalée sur la mesure. Sert au programme. */
+  _boucler: (region: { start: number; end: number }) => void
   loadSong: (song: Song) => Promise<void>
+  /**
+   * Décode d'avance le chant suivant, quand la machine a de quoi.
+   *
+   * Effort au mieux, jamais attendu : ne rien préparer ramène simplement la
+   * bascule au chargement ordinaire, pad compris.
+   */
+  preparerLeChant: (song: Song) => void
+  /**
+   * Passe au chant préparé, sans trou.
+   *
+   * Rend faux quand rien n'était prêt : l'appelant retombe alors sur
+   * `loadSong`, c'est-à-dire sur le comportement d'avant.
+   */
+  basculerVers: (song: Song, depart: number) => Promise<boolean>
   toggleAutoplay: () => void
   setFadeIn: (seconds: number) => void
   setFadeOut: (seconds: number) => void
@@ -129,19 +150,19 @@ function grosseMachine(): boolean {
 
 /** Vocals muté par défaut : le worship leader chante lui-même. */
 const defaultStems = (): Record<StemName, StemState> => ({
-  vocals: { volume: 100, muted: true, solo: false, pan: 0 },
-  drums: { volume: 100, muted: false, solo: false, pan: 0 },
-  bass: { volume: 100, muted: false, solo: false, pan: 0 },
-  guitar: { volume: 100, muted: false, solo: false, pan: 0 },
-  piano: { volume: 100, muted: false, solo: false, pan: 0 },
-  other: { volume: 100, muted: false, solo: false, pan: 0 },
+  vocals: { volume: 100, muted: true, pan: 0 },
+  drums: { volume: 100, muted: false, pan: 0 },
+  bass: { volume: 100, muted: false, pan: 0 },
+  guitar: { volume: 100, muted: false, pan: 0 },
+  piano: { volume: 100, muted: false, pan: 0 },
+  other: { volume: 100, muted: false, pan: 0 },
 })
 
 const serialisableMix = (stems: Record<StemName, StemState>): Record<string, StemState> =>
   Object.fromEntries(
     Object.entries(stems).map(([name, s]) => [
       name,
-      { volume: s.volume, muted: s.muted, solo: s.solo, pan: s.pan },
+      { volume: s.volume, muted: s.muted, pan: s.pan },
     ]),
   )
 
@@ -170,20 +191,124 @@ export const createAudioSlice: StateCreator<RootStore, [], [], AudioSlice> = (se
   }
 
   /**
+   * Le chant qui vient après celui-ci.
+   *
+   * Avec un programme en scène, c'est le bloc d'après — un chant repris en fin
+   * de culte est donc bien annoncé à sa place, et non à celle de son premier
+   * passage. Sans programme, c'est le voisin dans la bibliothèque, comme avant.
+   */
+  const chantSuivant = (songId: string | null): Song | null => {
+    const state = get()
+    const blocs = state.blocsEnScene()
+    if (blocs.length > 0) {
+      const rang = indexBloc(blocs, state.etapeCouranteId)
+      return rang >= 0 ? (blocs[rang + 1]?.song ?? null) : null
+    }
+    return chantVoisin(state.songs, songId, 1)
+  }
+
+  /**
+   * Publie ce qu'on sait d'un chant avant d'en avoir décodé une seule note.
+   *
+   * Le pad doit pouvoir démarrer dans la bonne tonalité, et la grille être en
+   * place avant le premier saut : ni l'un ni l'autre ne dépend du son. C'est
+   * aussi ce qui permet à la bascule rapide de réutiliser tout le travail
+   * applicatif du chargement sans en payer la partie audio.
+   */
+  const publierLesMetadonnees = (song: Song): void => {
+    const state = get()
+    set({
+      currentSongId: song.id,
+      currentSongKey: song.key,
+      currentSongBpm: song.bpm,
+      currentSongTitle: song.title || 'Inconnu',
+      currentSongArtist: song.artist || 'Inconnu',
+      currentSongSections: song.sections || [],
+      currentSongCues: song.cues || [],
+      currentSongLyrics: song.lyrics || [],
+      queuedSectionId: null,
+      etapeEnFileId: null,
+      jumpAt: null,
+      beatsUntilJump: null,
+      fadeInDuration: song.fade_in || state.settings?.default_fade_in || 0,
+      fadeOutDuration: song.fade_out || state.settings?.default_fade_out || 0,
+    })
+
+    // La grille avant les stems : la quantification doit être en place avant
+    // que le premier saut soit possible, et elle ne dépend d'aucun décodage.
+    get().setBeatGrid(song.beatgrid ?? null)
+
+    // L'inventaire des transcriptions part tout de suite et n'est pas attendu :
+    // il ne décide que de l'affichage d'une bascule sur la tranche de mixage, et
+    // faire patienter le chargement du chant pour cela serait hors de
+    // proportion. Il remet aussi à plat ce qui restait du chant précédent, ce
+    // qui doit arriver que la requête aboutisse ou non.
+    void get().loadTranscriptions(song.id)
+  }
+
+  /**
+   * Ce que devient la nappe quand on change de chant.
+   *
+   * `couvreUnTrou` distingue les deux passages. Un changement ordinaire arrête
+   * les stems le temps du chargement : la nappe remonte à son niveau nominal et
+   * tient la salle, c'est sa raison d'être. Une bascule programmée ne laisse
+   * aucun trou : le pad doit y rester effacé sous les stems, et le remonter
+   * ferait entrer une nappe que personne n'a demandée, en plein chant.
+   */
+  const accompagnerLePadAuChangement = (song: Song, couvreUnTrou: boolean): void => {
+    const state = get()
+    if (state.padEnabled) {
+      // Le niveau d'abord, la tonalité ensuite : un fondu enchaîné impose son
+      // propre départ, et le rappel de niveau l'effacerait s'il venait après.
+      if (couvreUnTrou) get().restorePadLevel()
+      get().syncPadToSongKey(song.key)
+      return
+    }
+    if (couvreUnTrou && state.padAutoTransition && state.isReady) {
+      void get().startPad()
+    }
+  }
+
+  /** Trois sources possibles pour le mixage de départ, par ordre de priorité. */
+  const mixageDeDepart = (
+    song: Song,
+  ): { mixage: Record<StemName, StemState>; masterVolume: number } => {
+    const state = get()
+    const mixage = defaultStems()
+    let masterVolume = state.masterVolume
+
+    if (state.persistMixer) {
+      for (const name of Object.keys(mixage) as StemName[]) {
+        mixage[name] = { ...state.stems[name] }
+      }
+    } else if (song.mixer_state?.stems) {
+      for (const name of Object.keys(mixage) as StemName[]) {
+        const enregistre = song.mixer_state.stems[name]
+        if (!enregistre) continue
+        mixage[name] = {
+          ...mixage[name],
+          volume: enregistre.volume,
+          muted: enregistre.muted,
+          pan: enregistre.pan ?? 0,
+        }
+      }
+      masterVolume = song.mixer_state.masterVolume
+    }
+
+    return { mixage, masterVolume }
+  }
+
+  /**
    * Réclame les stems qu'on vient de rendre audibles.
    *
    * Sur une machine modeste, un stem coupé n'est pas décodé au chargement : ses
-   * deux cents mégaoctets n'auraient servi à personne. Le démuter — ou mettre
-   * une autre tranche en solo, ce qui revient à couper celle-ci — est le moment
+   * deux cents mégaoctets n'auraient servi à personne. Le démuter est le moment
    * où il faut aller le chercher. Sans effet quand il est déjà là.
    */
   const reclamerLesStemsAudibles = (): void => {
     const { stems, pendingStems } = get()
     if (pendingStems.length === 0) return
-    const auSolo = Object.values(stems).some((stem) => stem.solo)
-    engine.demanderStems(
-      pendingStems.filter((nom) => (auSolo ? stems[nom].solo : !stems[nom].muted)),
-    )
+    engine.demanderStems(pendingStems.filter((nom) => !stems[nom].muted))
   }
 
   return {
@@ -257,7 +382,15 @@ export const createAudioSlice: StateCreator<RootStore, [], [], AudioSlice> = (se
           upcomingSectionId: null,
           activeCueId: null,
         })
-        if (state.padAutoTransition && !state.padEnabled) void state.startPad()
+        if (state.padAutoTransition && !state.padEnabled) {
+          // La nappe qui entre ici couvre le passage vers le chant d'après :
+          // c'est *sa* tonalité qu'elle doit tenir. Elle prenait celle du chant
+          // qui vient de finir, puis se recalait au chargement du suivant — on
+          // entendait donc la transition changer de tonalité en cours de route.
+          // Sans chant d'après, ou sans tonalité connue, on retombe sur le
+          // chant courant comme avant.
+          void state.startPad(undefined, chantSuivant(state.currentSongId)?.key)
+        }
         return
       }
 
@@ -272,9 +405,19 @@ export const createAudioSlice: StateCreator<RootStore, [], [], AudioSlice> = (se
       // Une section mise en file prend la main dès que la précédente se termine.
       if (sectionActive !== state.activeSectionId && state.queuedSectionId) {
         const enFile = state.queuedSectionId
+        const etapeEnFile = state.etapeEnFileId
         set({ currentTime: seconds, activeSectionId: sectionActive })
-        get().seekToSection(enFile)
+        get().seekToSection(enFile, etapeEnFile ?? undefined)
         return
+      }
+
+      // Deux étapes qui se touchent dans le temps s'enchaînent d'elles-mêmes :
+      // rien n'est armé, et c'est tout l'intérêt — aucun raccord là où il n'y
+      // avait pas de trou. Reste à faire suivre l'écran, ce que ce passage de
+      // frontière fait, avec au pire une image de retard. Le son, lui, est déjà
+      // juste : c'est la même bande qui continue.
+      if (state.etapeCouranteId && !state.isLooping && engine.armedJump === null) {
+        get()._suivreLaFrontiere(seconds)
       }
 
       // Un saut armé se raconte en temps musicaux, pas en secondes : « dans
@@ -374,17 +517,6 @@ export const createAudioSlice: StateCreator<RootStore, [], [], AudioSlice> = (se
       reclamerLesStemsAudibles()
     },
 
-    toggleSolo: (stemName) => {
-      set((state) => ({
-        stems: {
-          ...state.stems,
-          [stemName]: { ...state.stems[stemName], solo: !state.stems[stemName].solo },
-        },
-      }))
-      refléterMixage()
-      reclamerLesStemsAudibles()
-    },
-
     recalculateMutes: () => engine.applyMix(get().stems),
 
     seek: (time) => {
@@ -399,7 +531,7 @@ export const createAudioSlice: StateCreator<RootStore, [], [], AudioSlice> = (se
      * raccord de 25 ms qui en supprime le clic. Un saut armé encore en attente
      * est désarmé — l'ordre le plus récent gagne.
      */
-    seekToSection: (sectionId) => {
+    seekToSection: (sectionId, etapeId) => {
       const section = get().currentSongSections.find((s) => s.id === sectionId)
       if (!section) return
       engine.cancelJump()
@@ -412,6 +544,21 @@ export const createAudioSlice: StateCreator<RootStore, [], [], AudioSlice> = (se
         jumpAt: null,
         beatsUntilJump: null,
       })
+      // Après le saut, jamais avant : entrer dans l'étape arme ce qui la suit,
+      // et `cancelJump` ci-dessus emporterait cet armement.
+      if (etapeId) {
+        get()._entrerDansEtape(etapeId)
+        return
+      }
+
+      // Sans étape désignée — la timeline, la télécommande, un raccourci hors
+      // programme — on repart de la position. Elle retombe souvent sur une
+      // étape programmée, et le déroulé reprend la main tout seul ; sinon on en
+      // est sorti, et le dire est la seule conduite honnête : garder l'étape
+      // précédente ferait enchaîner l'écran depuis un endroit qu'on vient
+      // justement de quitter.
+      set({ etapeCouranteId: null, etapeEnFileId: null })
+      get().recalerLEtapeSurLaPosition(section.start)
     },
 
     /**
@@ -422,14 +569,20 @@ export const createAudioSlice: StateCreator<RootStore, [], [], AudioSlice> = (se
      * à respecter), et sans grille exploitable aussi (il vaut mieux un saut
      * brut qu'un saut promis qui n'arrive jamais).
      */
-    queueSection: (sectionId) => {
+    queueSection: (sectionId, etapeId) => {
       const state = get()
       const section = state.currentSongSections.find((s) => s.id === sectionId)
       if (!section) return
 
+      // Une section demandée pour elle-même — la timeline, la forme d'onde, la
+      // télécommande hors déroulé — sort de l'ordre écrit : le verrou la
+      // refuse. Les demandes qui portent une étape viennent du déroulé, et
+      // `allerAEtape` les a déjà pesées.
+      if (!etapeId && state.derouleFige()) return
+
       const mode = state.settings?.section_nav_mode ?? 'finish_first'
       if (mode === 'immediate' || !state.isPlaying) {
-        state.seekToSection(sectionId)
+        state.seekToSection(sectionId, etapeId)
         return
       }
 
@@ -438,6 +591,7 @@ export const createAudioSlice: StateCreator<RootStore, [], [], AudioSlice> = (se
         set({
           queuedSectionId: sectionId,
           selectedSectionId: sectionId,
+          etapeEnFileId: etapeId ?? null,
           jumpAt: null,
           beatsUntilJump: null,
         })
@@ -450,7 +604,7 @@ export const createAudioSlice: StateCreator<RootStore, [], [], AudioSlice> = (se
       // un temps fort situé à 5 ms, c'est garantir le clic qu'on veut éviter.
       const frontiere = state.beatGrid?.nextBoundary(position, unite, SPLICE_FADE_SECONDS) ?? null
       if (frontiere === null) {
-        state.seekToSection(sectionId)
+        state.seekToSection(sectionId, etapeId)
         return
       }
 
@@ -462,11 +616,13 @@ export const createAudioSlice: StateCreator<RootStore, [], [], AudioSlice> = (se
           activeSectionId: section.id,
           currentTime: section.start,
         })
+        if (etapeId) get()._entrerDansEtape(etapeId)
       })
 
       set({
         queuedSectionId: sectionId,
         selectedSectionId: sectionId,
+        etapeEnFileId: etapeId ?? null,
         jumpAt: frontiere,
         beatsUntilJump: state.beatGrid?.beatsBetween(position, frontiere) ?? null,
       })
@@ -477,8 +633,23 @@ export const createAudioSlice: StateCreator<RootStore, [], [], AudioSlice> = (se
       if (state.isLooping) {
         engine.setLooping(false)
         set({ isLooping: false, loopCount: 0 })
+        // Couper la boucle d'une étape programmée, c'est demander la suite :
+        // « elle tourne jusqu'à ce qu'on désactive le loop, puis on enchaîne ».
+        get().armerLaSuite()
         return
       }
+
+      const region =
+        state.loopMode === 'custom' && state.customLoopStart !== null && state.customLoopEnd !== null
+          ? { start: state.customLoopStart, end: state.customLoopEnd }
+          : state.currentSongSections.find((s) => s.id === state.activeSectionId)
+
+      if (!region) return
+      get()._boucler(region)
+    },
+
+    _boucler: (region) => {
+      const state = get()
 
       /**
        * Recale un point de boucle sur la mesure la plus proche.
@@ -500,13 +671,6 @@ export const createAudioSlice: StateCreator<RootStore, [], [], AudioSlice> = (se
         return Math.round(valeur / battement) * battement
       }
 
-      const region =
-        state.loopMode === 'custom' && state.customLoopStart !== null && state.customLoopEnd !== null
-          ? { start: state.customLoopStart, end: state.customLoopEnd }
-          : state.currentSongSections.find((s) => s.id === state.activeSectionId)
-
-      if (!region) return
-
       let debut = quantifier(region.start)
       let fin = quantifier(region.end)
       // Une section plus courte qu'une mesure verrait ses deux bornes recalées
@@ -516,9 +680,12 @@ export const createAudioSlice: StateCreator<RootStore, [], [], AudioSlice> = (se
         debut = region.start
         fin = region.end
       }
+      // Un saut armé vivrait *dans* la région bouclée : il se déclencherait à
+      // chaque tour, et la boucle ne tournerait qu'une fois.
+      engine.cancelJump()
       engine.setLoopPoints(debut, fin)
       engine.setLooping(true)
-      set({ isLooping: true, loopCount: 0 })
+      set({ isLooping: true, loopCount: 0, jumpAt: null, beatsUntilJump: null })
     },
 
     triggerFadeIn: () => engine.fadeIn(get().fadeInDuration),
@@ -553,7 +720,17 @@ export const createAudioSlice: StateCreator<RootStore, [], [], AudioSlice> = (se
       if (modeEffectif(etat.settings?.preload_mode ?? 'auto') !== 'complet') return
       if (etat.preloadProgress !== null) return // déjà en cours
 
-      const chants = etat.songs
+      // Avec un programme en scène, le culte se réduit à ses blocs : mettre en
+      // cache la bibliothèque entière ferait passer les chants qu'on va jouer
+      // derrière ceux qu'on ne jouera pas, et c'est l'ordre qui compte — le
+      // cache est borné, et il évince ce qui déborde.
+      const blocs = etat.blocsEnScene()
+      const aPrecharger =
+        blocs.length > 0
+          ? [...new Map(blocs.map((bloc) => [bloc.song.id, bloc.song])).values()]
+          : etat.songs
+
+      const chants = aPrecharger
         .filter((s) => s.status === 'ready' && s.stems?.length)
         .map((s) => ({ id: s.id, stems: s.stems as StemName[], duration: s.duration }))
       if (chants.length === 0) return
@@ -577,8 +754,7 @@ export const createAudioSlice: StateCreator<RootStore, [], [], AudioSlice> = (se
      */
     prefetchNextSong: (currentSongId) => {
       const etat = get()
-      const index = etat.songs.findIndex((s) => s.id === currentSongId)
-      const suivant = index >= 0 ? etat.songs[index + 1] : undefined
+      const suivant = chantSuivant(currentSongId)
       if (!suivant) return
 
       // Le pad du chant d'après est décodé ici même : c'est le moment où l'on
@@ -602,6 +778,56 @@ export const createAudioSlice: StateCreator<RootStore, [], [], AudioSlice> = (se
 
     toggleAutoplay: () => set((state) => ({ autoplay: !state.autoplay })),
 
+    preparerLeChant: (song) => {
+      if (!song.stems?.length || song.status !== 'ready') return
+      // Deux chants décodés cohabitent le temps du passage — plusieurs
+      // centaines de mégaoctets — et c'est ce cumul qui fait tomber l'onglet
+      // sur une machine à l'étroit. En dessous de 8 Go, on s'en prive : la
+      // bascule retombe sur le chargement ordinaire, que le pad couvre déjà.
+      if (!grosseMachine()) return
+
+      const { mixage, masterVolume } = mixageDeDepart(song)
+      void engine.prepare(
+        { id: song.id, stems: song.stems as StemName[], duration: song.duration },
+        { stems: mixage, masterVolume },
+      )
+    },
+
+    basculerVers: async (song, depart) => {
+      const { mixage, masterVolume } = mixageDeDepart(song)
+
+      const resultat = await engine.swapTo(
+        { id: song.id, stems: song.stems as StemName[], duration: song.duration },
+        { stems: mixage, masterVolume },
+        depart,
+      )
+      if (!resultat) return false
+
+      publierLesMetadonnees(song)
+      // Aucun trou à couvrir : le son n'a pas cessé, et la nappe reste où elle
+      // est — effacée sous les stems si la lecture continue.
+      accompagnerLePadAuChangement(song, false)
+
+      set({
+        isReady: true,
+        isLoading: false,
+        loadingProgress: 1,
+        duration: resultat.duration,
+        loadedStems: resultat.stems,
+        pendingStems: resultat.pending,
+        stems: mixage,
+        masterVolume,
+        currentTime: depart,
+        activeCueId: null,
+        upcomingSectionId: null,
+        activeSectionId: null,
+      })
+
+      engine.applyMix(get().stems)
+      get().prefetchNextSong(song.id)
+      return true
+    },
+
     loadSong: async (song) => {
       const state = get()
       const songId = song.id
@@ -614,48 +840,8 @@ export const createAudioSlice: StateCreator<RootStore, [], [], AudioSlice> = (se
       // après avoir claqué à la sortie. Il reste maintenant en place et se
       // recale sur la nouvelle tonalité juste après, en glissant ou par fondu
       // enchaîné selon l'écart.
-
-      // Métadonnées publiées tout de suite : le pad doit pouvoir démarrer dans
-      // la bonne tonalité sans attendre le décodage des stems.
-      set({
-        currentSongId: songId,
-        currentSongKey: song.key,
-        currentSongBpm: song.bpm,
-        currentSongTitle: song.title || 'Inconnu',
-        currentSongArtist: song.artist || 'Inconnu',
-        currentSongSections: song.sections || [],
-        currentSongCues: song.cues || [],
-        currentSongLyrics: song.lyrics || [],
-        queuedSectionId: null,
-        jumpAt: null,
-        beatsUntilJump: null,
-        fadeInDuration: song.fade_in || state.settings?.default_fade_in || 0,
-        fadeOutDuration: song.fade_out || state.settings?.default_fade_out || 0,
-      })
-
-      // La grille avant les stems : la quantification doit être en place avant
-      // que le premier saut soit possible, et elle ne dépend d'aucun décodage.
-      get().setBeatGrid(song.beatgrid ?? null)
-
-      // L'inventaire des transcriptions part tout de suite et n'est pas
-      // attendu : il ne décide que de l'affichage d'une bascule sur la tranche
-      // de mixage, et faire patienter le chargement du chant pour cela serait
-      // hors de proportion. Il remet aussi à plat ce qui restait du chant
-      // précédent, ce qui doit arriver que la requête aboutisse ou non.
-      void get().loadTranscriptions(songId)
-
-      // Le pad démarre avant l'arrêt des stems : c'est lui qui comble le trou.
-      // S'il tourne déjà, on le laisse tourner et on le recale — le relancer
-      // reviendrait à reconstruire le graphe, donc à couper le son qu'on
-      // cherche précisément à ne pas interrompre.
-      if (state.padEnabled) {
-        // Le niveau d'abord, la tonalité ensuite : un fondu enchaîné impose son
-        // propre départ, et le rappel de niveau l'effacerait s'il venait après.
-        get().restorePadLevel()
-        get().syncPadToSongKey(song.key)
-      } else if (state.padAutoTransition && state.isReady) {
-        void get().startPad()
-      }
+      publierLesMetadonnees(song)
+      accompagnerLePadAuChangement(song, true)
 
       if (state.isPlaying) {
         set({ isPlaying: false })
@@ -663,26 +849,7 @@ export const createAudioSlice: StateCreator<RootStore, [], [], AudioSlice> = (se
         await new Promise((resolve) => setTimeout(resolve, SONG_SWITCH_FADE_SECONDS * 1000))
       }
 
-      // Trois sources possibles pour le mixage de départ, par ordre de priorité.
-      const mixage = defaultStems()
-      let masterVolume = get().masterVolume
-      if (state.persistMixer) {
-        for (const name of Object.keys(mixage) as StemName[]) {
-          mixage[name] = { ...state.stems[name] }
-        }
-      } else if (song.mixer_state?.stems) {
-        for (const name of Object.keys(mixage) as StemName[]) {
-          const enregistre = song.mixer_state.stems[name]
-          if (!enregistre) continue
-          mixage[name] = {
-            ...mixage[name],
-            volume: enregistre.volume,
-            muted: enregistre.muted,
-            pan: enregistre.pan ?? 0,
-          }
-        }
-        masterVolume = song.mixer_state.masterVolume
-      }
+      const { mixage, masterVolume } = mixageDeDepart(song)
 
       set({
         isReady: false,
@@ -718,6 +885,12 @@ export const createAudioSlice: StateCreator<RootStore, [], [], AudioSlice> = (se
         // là où elle sert : attendre le décodage pour le faire, c'était laisser
         // la nappe dans l'ancienne tonalité pendant tout ce temps.
         engine.applyMix(get().stems)
+
+        // Un chant programmé ne commence pas au début du fichier mais à sa
+        // première étape : c'est tout ce que « le chant peut commencer par un
+        // refrain » veut dire côté lecture. Avant la lecture automatique, sans
+        // quoi on entendrait l'intro qu'on avait justement écartée.
+        get()._entrerDansLeBloc(songId)
 
         if (get().autoplay && !get().isPlaying) {
           void get().togglePlay()

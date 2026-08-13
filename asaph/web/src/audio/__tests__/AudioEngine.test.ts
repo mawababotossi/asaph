@@ -27,7 +27,7 @@ const mixage = (patch: Partial<Record<StemName, Partial<StemState>>> = {}) =>
   Object.fromEntries(
     STEMS.map((name) => [
       name,
-      { volume: 100, muted: false, solo: false, pan: 0, ...patch[name] },
+      { volume: 100, muted: false, pan: 0, ...patch[name] },
     ]),
   ) as Record<StemName, StemState>
 
@@ -221,6 +221,86 @@ describe('libération', () => {
     await engine.load(chant(), { stems: mixage(), masterVolume: 80 })
     engine.dispose()
     expect(() => engine.dispose()).not.toThrow()
+  })
+})
+
+describe('chant décodé d’avance', () => {
+  const options = () => ({ stems: mixage(), masterVolume: 80 })
+
+  it('décode sans rien câbler ni toucher au Transport', async () => {
+    await engine.load(chant('en-cours'), options())
+    Tone.Transport.seconds = 42
+
+    await engine.prepare(chant('apres'), options())
+
+    expect(engine.preparedSongId).toBe('apres')
+    // Le graphe courant est toujours seul câblé : un `PanVol` par stem, un
+    // `Volume` de master. Le conteneur préparé n'est branché sur rien.
+    expect(toneRegistry().alive('PanVol')).toBe(6)
+    expect(toneRegistry().alive('Volume')).toBe(1)
+    expect(Tone.Transport.seconds).toBe(42)
+  })
+
+  it('la bascule prend la main sans retélécharger', async () => {
+    await engine.load(chant('en-cours'), options())
+    await engine.prepare(chant('apres'), options())
+    const telecharges = Tone.toneDownloads()
+
+    const resultat = await engine.swapTo(chant('apres'), options(), 30)
+
+    expect(resultat).not.toBeNull()
+    expect(Tone.toneDownloads()).toBe(telecharges)
+    expect(Tone.Transport.seconds).toBe(30)
+    expect(engine.preparedSongId).toBeNull()
+  })
+
+  it('la bascule ne laisse qu’un graphe vivant', async () => {
+    await engine.load(chant('en-cours'), options())
+    await engine.prepare(chant('apres'), options())
+
+    await engine.swapTo(chant('apres'), options(), 0)
+
+    expect(toneRegistry().alive('Players')).toBe(1)
+    expect(toneRegistry().alive('PanVol')).toBe(6)
+    expect(toneRegistry().alive('Volume')).toBe(1)
+  })
+
+  it('la bascule rend null quand rien n’était préparé', async () => {
+    await engine.load(chant('en-cours'), options())
+
+    expect(await engine.swapTo(chant('apres'), options(), 0)).toBeNull()
+    // Et le chant courant est intact : l'appelant peut encore charger l'autre.
+    expect(engine.state).toBe('ready')
+  })
+
+  it('un chargement consomme le conteneur préparé du même chant', async () => {
+    await engine.prepare(chant('apres'), options())
+    const telecharges = Tone.toneDownloads()
+
+    await engine.load(chant('apres'), { stems: mixage(), masterVolume: 80 })
+
+    expect(Tone.toneDownloads()).toBe(telecharges)
+    expect(engine.preparedSongId).toBeNull()
+  })
+
+  it('un chargement libère le conteneur préparé d’un autre chant', async () => {
+    // Garder « au cas où » ferait cohabiter deux chants décodés dont un seul
+    // sera joué : c'est ce cumul qui fait tomber l'onglet.
+    await engine.prepare(chant('apres'), options())
+
+    await engine.load(chant('ailleurs'), { stems: mixage(), masterVolume: 80 })
+
+    expect(engine.preparedSongId).toBeNull()
+    expect(toneRegistry().alive('Players')).toBe(1)
+  })
+
+  it('dispose() rend la mémoire du chant préparé', async () => {
+    await engine.prepare(chant('apres'), options())
+
+    engine.dispose()
+
+    expect(engine.preparedSongId).toBeNull()
+    expect(toneRegistry().alive('Players')).toBe(0)
   })
 })
 

@@ -24,7 +24,7 @@ import type { EtatLien } from '../audio/RemoteLink'
 import { estUneAction } from '../audio/telecommande'
 import type { ActionTelecommande, EtatPublie } from '../audio/telecommande'
 import { api } from '../api/client'
-import { chantVoisin, sectionVoisine } from './navigation'
+import { chantVoisin, etapeVoisine, indexBloc, sectionVoisine } from './navigation'
 import type { RootStore } from './playerStore'
 import { blocDeSection } from './songDataSlice'
 
@@ -220,6 +220,17 @@ export const createRemoteSlice: StateCreator<RootStore, [], [], RemoteSlice> = (
       case 'section_suivante':
       case 'section_precedente': {
         const pas = action === 'section_suivante' ? 1 : -1
+
+        // Avec un programme en scène, « la section d'à côté » est l'étape d'à
+        // côté du déroulé — y compris quand elle appartient au chant suivant,
+        // puisque c'est précisément ce que le programme annonce comme la suite.
+        const etapes = state.etapesEnScene()
+        if (etapes.length > 0) {
+          const voisine = etapeVoisine(etapes, state.etapeCouranteId, pas)
+          if (voisine) state.allerAEtape(voisine.etape.id)
+          break
+        }
+
         const cible = sectionVoisine(state.currentSongSections, state.activeSectionId, pas)
         // `queueSection` et non un saut brut : le mode de navigation choisi dans
         // les réglages décide seul du moment, exactement comme au clavier.
@@ -244,6 +255,14 @@ export const createRemoteSlice: StateCreator<RootStore, [], [], RemoteSlice> = (
         break
 
       case 'chant_suivant': {
+        const blocs = state.blocsEnScene()
+        if (blocs.length > 0) {
+          const rang = indexBloc(blocs, state.etapeCouranteId)
+          const apres = rang >= 0 ? blocs[rang + 1] : blocs[0]
+          if (apres) state.allerAEtape(apres.etapes[0].etape.id)
+          break
+        }
+
         const suivant = chantVoisin(state.songs, state.currentSongId, 1)
         if (suivant) void state.loadSong(suivant)
         break

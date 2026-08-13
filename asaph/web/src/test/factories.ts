@@ -121,7 +121,7 @@ export function makeSection(overrides: Partial<SongSection> = {}): SongSection {
 
 export function makeMixerState(overrides: Partial<MixerState> = {}): MixerState {
   const stems = Object.fromEntries(
-    ALL_STEMS.map((name) => [name, { volume: 100, muted: false, solo: false, pan: 0 }]),
+    ALL_STEMS.map((name) => [name, { volume: 100, muted: false, pan: 0 }]),
   ) as MixerState['stems']
   return { stems, masterVolume: 80, ...overrides }
 }

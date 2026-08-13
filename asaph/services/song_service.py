@@ -29,7 +29,11 @@ from .transcode import (
     purge_wavs,
     stem_source,
 )
-from .transcription_service import transcrire_basse, transcrire_batterie
+from .transcription_service import (
+    transcrire_accords,
+    transcrire_basse,
+    transcrire_batterie,
+)
 
 log = logging.getLogger(__name__)
 
@@ -137,6 +141,8 @@ async def process_song(
                 song_id, output_dir, beatgrid.beats,
                 downbeats=beatgrid.downbeats, duration=metadata["duration"],
             )
+            _verifier_poursuite(should_stop)
+            await transcrire_accords(song_id, output_dir, beatgrid.beats)
             _verifier_poursuite(should_stop)
 
             # -- Compression et allègement --

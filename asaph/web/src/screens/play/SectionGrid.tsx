@@ -11,24 +11,27 @@
  * parle. Le nombre de cibles tactiles ne bouge pas.
  */
 
+import { Repeat } from 'lucide-react'
+
 import { usePlayerStore } from '../../store/playerStore'
 import { SECTION_COLORS } from './constants'
 import { LyricsPanel } from './LyricsPanel'
-import { useSectionNav } from './navigation'
+import { useSectionNav } from '../navigation'
 import { lignesUtiles, useLyrics } from './useLyrics'
 import { blocDeSection } from '../../store/songDataSlice'
 
 export function SectionGrid() {
-  const { sections, courante } = useSectionNav()
+  const { pastilles, courante, aller } = useSectionNav()
   const queuedSectionId = usePlayerStore((s) => s.queuedSectionId)
+  const etapeEnFileId = usePlayerStore((s) => s.etapeEnFileId)
   const beatsUntilJump = usePlayerStore((s) => s.beatsUntilJump)
-  const queueSection = usePlayerStore((s) => s.queueSection)
+  const isLooping = usePlayerStore((s) => s.isLooping)
   const isReady = usePlayerStore((s) => s.isReady)
   const lyrics = usePlayerStore((s) => s.currentSongLyrics)
 
-  const paroles = useLyrics(courante?.id ?? null)
+  const paroles = useLyrics(courante?.section.id ?? null)
 
-  if (sections.length === 0) {
+  if (pastilles.length === 0) {
     return (
       <div className="flex-1 flex items-center justify-center text-[#8a8a8a] text-lg">
         {isReady ? 'Ce chant n’a pas de sections.' : 'Chargement du chant…'}
@@ -55,9 +58,15 @@ export function SectionGrid() {
         plein ? 'shrink-0 max-h-[60%]' : 'flex-1'
       }`}
     >
-      {sections.map((section) => {
-        const active = courante?.id === section.id
-        const enFile = queuedSectionId === section.id
+      {pastilles.map((pastille) => {
+        const { section } = pastille
+        const active = courante?.id === pastille.id
+        // Hors programme, la pastille *est* la section : la file se lit sur
+        // `queuedSectionId`. Avec un programme, deux pastilles peuvent porter la
+        // même section, et seule l'étape en file désigne la bonne.
+        const enFile = pastille.etapeId
+          ? etapeEnFileId === pastille.etapeId
+          : queuedSectionId === section.id
         const style = enFile
           ? SECTION_COLORS.queued
           : active
@@ -73,18 +82,30 @@ export function SectionGrid() {
 
         return (
           <button
-            key={section.id}
+            key={pastille.id}
             data-testid="play-target"
             aria-current={active ? 'true' : undefined}
-            onClick={() => queueSection(section.id)}
-            disabled={!isReady}
+            onClick={() => aller(pastille)}
+            // Déroulé verrouillé, une pastille hors du voisinage immédiat
+            // s'éteint : devant l'assemblée, un bouton qui ne répond pas se lit
+            // comme une panne. Éteint, il se lit comme un ordre.
+            disabled={!isReady || !pastille.atteignable}
             className={`${
               plein ? 'min-h-[64px]' : debut ? 'min-h-[104px]' : 'min-h-[88px]'
             } min-w-[64px] border-2 rounded-lg px-3 py-2 flex flex-col items-center justify-center gap-1 transition-colors disabled:opacity-40 ${style} ${
               enFile ? 'animate-pulse' : ''
             }`}
           >
-            <span className="text-2xl font-bold uppercase tracking-wide leading-tight text-center">
+            <span className="text-2xl font-bold uppercase tracking-wide leading-tight text-center flex items-center gap-2">
+              {/* Une étape programmée pour boucler le dit avant de le faire :
+                  c'est ce qui distingue « on va tourner ici » d'un chant qui
+                  suit son cours, et cela se lit d'un coup d'œil, de loin. */}
+              {pastille.loop && (
+                <Repeat
+                  aria-label="Étape bouclée"
+                  className={`h-5 w-5 shrink-0 ${active && isLooping ? 'animate-pulse' : 'opacity-60'}`}
+                />
+              )}
               {section.label}
             </span>
 

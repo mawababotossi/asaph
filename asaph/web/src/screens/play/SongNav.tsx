@@ -8,7 +8,7 @@
 import { SkipBack, SkipForward } from 'lucide-react'
 
 import { TOUCH } from './constants'
-import { useSongNav } from './navigation'
+import { useSongNav } from '../navigation'
 
 export function SongNav() {
   const { precedent, suivant, allerPrecedent, allerSuivant } = useSongNav()
